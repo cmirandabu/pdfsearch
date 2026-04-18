@@ -1,12 +1,15 @@
 import os
+import re
+import time
 import logging
 from pathlib import Path
 from typing import Optional
+from collections import Counter
 from pydantic import BaseModel
 from fastapi import FastAPI, HTTPException, BackgroundTasks
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from sentence_transformers import SentenceTransformer
 from qdrant_client import QdrantClient
 from qdrant_client.models import Distance, VectorParams
@@ -37,6 +40,10 @@ qdrant_connected = False
 
 # Indexing state
 indexing_status = {"running": False, "message": "idle", "last_run": None}
+
+# Topics cache
+_topics_cache: dict = {"topics": [], "timestamp": 0.0}
+TOPICS_CACHE_TTL = 600  # 10 minutes
 
 
 def initialize_model():
@@ -361,6 +368,146 @@ async def answer(request: AnswerRequest):
         raise HTTPException(status_code=500, detail=f"Answer generation failed: {str(e)}")
 
 
+@app.post("/answer/stream")
+async def answer_stream(request: AnswerRequest):
+    """Semantic search + streaming AI answer via SSE."""
+    if not model_loaded:
+        raise HTTPException(status_code=503, detail="Model not loaded")
+    if not qdrant_connected:
+        raise HTTPException(status_code=503, detail="Qdrant not connected")
+    if not config.AZURE_OPENAI_ENDPOINT or not config.AZURE_OPENAI_API_KEY:
+        raise HTTPException(status_code=503, detail="Azure OpenAI not configured")
+
+    import json as json_lib
+    import httpx
+
+    query_vector = model.encode(
+        f"Represent this sentence for searching relevant passages: {request.query}",
+        normalize_embeddings=True
+    ).tolist()
+
+    query_filter = None
+    if request.source:
+        from qdrant_client.models import Filter, FieldCondition, MatchValue
+        query_filter = Filter(must=[FieldCondition(key="source", match=MatchValue(value=request.source))])
+
+    search_body = {"vector": query_vector, "limit": 10, "with_payload": True, "score_threshold": 0.30}
+    if query_filter:
+        search_body["filter"] = query_filter.model_dump()
+
+    with httpx.Client(timeout=30.0) as client:
+        resp = client.post(
+            f"{config.QDRANT_URL}/collections/{config.COLLECTION_NAME}/points/search",
+            json=search_body,
+            headers={"api-key": config.QDRANT_API_KEY},
+        )
+        resp.raise_for_status()
+        search_results = resp.json().get("result", [])
+
+    results = [
+        SearchResult(
+            score=round(float(p.get("score", 0)), 4),
+            source=p.get("payload", {}).get("source", ""),
+            page=p.get("payload", {}).get("page", 0),
+            text=p.get("payload", {}).get("text", ""),
+        )
+        for p in search_results
+        if len(p.get("payload", {}).get("text", "")) >= 120
+    ]
+
+    async def generate():
+        from openai import AsyncAzureOpenAI
+
+        if not results:
+            yield f"data: {json_lib.dumps({'type': 'results', 'results': [], 'related': []})}\n\n"
+            yield f"data: {json_lib.dumps({'type': 'token', 'text': 'No relevant content found for your query.'})}\n\n"
+            yield f"data: {json_lib.dumps({'type': 'done'})}\n\n"
+            return
+
+        context = "\n\n".join(
+            f"[{i}] Source: {r.source}, Page {r.page}\n{r.text}"
+            for i, r in enumerate(results, 1)
+        )
+        results_dicts = [r.model_dump() for r in results]
+
+        az_client = AsyncAzureOpenAI(
+            azure_endpoint=config.AZURE_OPENAI_ENDPOINT,
+            api_key=config.AZURE_OPENAI_API_KEY,
+            api_version=config.AZURE_OPENAI_API_VERSION,
+        )
+
+        buffer = ""
+        header_done = False
+        scored_results = results_dicts[:]
+
+        try:
+            stream = await az_client.chat.completions.create(
+                model=config.AZURE_OPENAI_DEPLOYMENT,
+                messages=[
+                    {
+                        "role": "system",
+                        "content": (
+                            "You are a document search assistant. Respond in EXACTLY this two-part format:\n\n"
+                            'PART 1 — output only this JSON (no markdown fences):\n'
+                            '{"chunks":[{"index":1,"confidence":75,"summary":"one sentence max 20 words"},...],"related":["query1","query2","query3"]}\n\n'
+                            "PART 2 — output exactly this separator on its own line, then your answer:\n"
+                            "---ANSWER---\n"
+                            "2-4 sentence answer using only excerpts with confidence >= 35. "
+                            "If none qualify, write: No relevant content found."
+                        ),
+                    },
+                    {"role": "user", "content": f"Query: {request.query}\n\nExcerpts:\n{context}"},
+                ],
+                max_completion_tokens=500,
+                temperature=0.1,
+                stream=True,
+            )
+
+            async for chunk in stream:
+                if not chunk.choices:
+                    continue
+                content = chunk.choices[0].delta.content or ""
+                if not content:
+                    continue
+
+                if not header_done:
+                    buffer += content
+                    if "---ANSWER---" in buffer:
+                        parts = buffer.split("---ANSWER---", 1)
+                        header_raw = _strip_code_fences(parts[0].strip())
+                        remaining = parts[1].lstrip("\n")
+                        header_done = True
+                        related: list[str] = []
+                        try:
+                            parsed = json_lib.loads(header_raw)
+                            related = [str(q) for q in parsed.get("related", []) if isinstance(q, str)][:4]
+                            for item in parsed.get("chunks", []):
+                                idx = item.get("index", 0) - 1
+                                if 0 <= idx < len(scored_results):
+                                    scored_results[idx]["summary"] = item.get("summary")
+                                    scored_results[idx]["confidence"] = item.get("confidence")
+                            scored_results = [r for r in scored_results if (r.get("confidence") or 0) >= 35]
+                        except Exception:
+                            pass
+                        yield f"data: {json_lib.dumps({'type': 'results', 'results': scored_results, 'related': related})}\n\n"
+                        if remaining:
+                            yield f"data: {json_lib.dumps({'type': 'token', 'text': remaining})}\n\n"
+                else:
+                    yield f"data: {json_lib.dumps({'type': 'token', 'text': content})}\n\n"
+
+        except Exception as e:
+            logger.error(f"Stream error: {e}")
+            yield f"data: {json_lib.dumps({'type': 'error', 'message': str(e)})}\n\n"
+
+        yield f"data: {json_lib.dumps({'type': 'done'})}\n\n"
+
+    return StreamingResponse(
+        generate(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
 @app.get("/status", response_model=StatusResponse)
 async def status():
     """Get the status of the search engine."""
@@ -440,7 +587,13 @@ async def get_sources():
 
 @app.get("/topics")
 async def get_topics():
-    """Generate meaningful topics from document content using Azure OpenAI."""
+    """Generate topics sorted by frequency across the full index, cached for 10 minutes."""
+    global _topics_cache
+
+    now = time.time()
+    if _topics_cache["topics"] and (now - _topics_cache["timestamp"]) < TOPICS_CACHE_TTL:
+        return _topics_cache["topics"]
+
     if not qdrant_connected:
         raise HTTPException(status_code=503, detail="Qdrant not connected")
     if not config.AZURE_OPENAI_ENDPOINT or not config.AZURE_OPENAI_API_KEY:
@@ -448,20 +601,47 @@ async def get_topics():
 
     try:
         from openai import AzureOpenAI
-        import random
+        import json as json_lib
 
-        # Sample up to 30 chunks spread across documents
+        # Scroll 300 chunks for frequency analysis
         all_points, _ = qdrant_client.scroll(
             collection_name=config.COLLECTION_NAME,
-            limit=200,
+            limit=300,
             with_payload=True,
         )
         if not all_points:
             return []
 
-        sample = random.sample(all_points, min(30, len(all_points)))
-        snippets = [p.payload.get("text", "")[:300] for p in sample if p.payload.get("text")]
-        combined = "\n---\n".join(snippets)
+        stop_words = {
+            'the','a','an','and','or','but','in','on','at','to','for','of','with',
+            'by','from','as','is','was','are','were','be','been','being','have',
+            'has','had','do','does','did','will','would','could','should','may',
+            'might','can','this','that','these','those','it','its','we','they',
+            'you','he','she','not','no','so','if','then','when','where','which',
+            'who','how','what','all','also','more','than','into','through','about',
+            'up','out','each','other','new','used','use','using','based','including',
+            'following','page','section','figure','table','chapter','see','one',
+            'two','three','four','five','per','any','said','such','their','our',
+            'your','its','been','will','very','just','only','both','each','same',
+        }
+
+        bigram_counter: Counter = Counter()
+        trigram_counter: Counter = Counter()
+
+        for point in all_points:
+            text = point.payload.get("text", "").lower()
+            words = re.findall(r'\b[a-z][a-z-]{2,}\b', text)
+            words = [w for w in words if w not in stop_words]
+            for i in range(len(words) - 1):
+                bigram_counter[f"{words[i]} {words[i+1]}"] += 1
+            for i in range(len(words) - 2):
+                trigram_counter[f"{words[i]} {words[i+1]} {words[i+2]}"] += 1
+
+        top_phrases = (
+            [(p, c) for p, c in trigram_counter.most_common(20)] +
+            [(p, c) for p, c in bigram_counter.most_common(25)]
+        )
+        freq_lines = "\n".join(f'"{p}": {c} chunks' for p, c in top_phrases[:40])
 
         az_client = AzureOpenAI(
             azure_endpoint=config.AZURE_OPENAI_ENDPOINT,
@@ -475,28 +655,32 @@ async def get_topics():
                 {
                     "role": "system",
                     "content": (
-                        "You are a document analyst. Given excerpts from a collection of PDF documents, "
-                        "identify 8 to 10 meaningful, specific topic areas that a user might want to search for. "
-                        "Topics should reflect the actual subject matter (e.g. 'ERP Migration', 'Data Governance', 'Budget Planning'). "
-                        "Avoid generic words like 'Review', 'Phase', 'Instance', or people's names. "
-                        "Return ONLY a JSON array of short topic strings, e.g.: "
-                        '[\"ERP Migration\", \"Project Planning\", \"Data Discovery\"]'
+                        "You are a document analyst. Given phrase frequency counts from a PDF collection, "
+                        "identify 8-10 meaningful topic categories users would search for. "
+                        "Group related phrases into one clean topic name. "
+                        "Sort topics from MOST frequent to LEAST frequent based on the counts. "
+                        "Be specific (e.g. 'Machine Learning Models', 'ERP Migration', 'Data Governance'). "
+                        "Avoid generic words like 'document', 'page', 'section', 'review', or people's names. "
+                        "Return ONLY a JSON array, most frequent first: "
+                        '["Topic One", "Topic Two", ...]'
                     ),
                 },
                 {
                     "role": "user",
-                    "content": f"Document excerpts:\n{combined}",
+                    "content": f"Phrase frequencies from {len(all_points)} document chunks:\n{freq_lines}",
                 },
             ],
             max_completion_tokens=150,
-            temperature=0.3,
+            temperature=0.2,
         )
 
-        import json as json_lib
         raw = completion.choices[0].message.content.strip()
         raw = _strip_code_fences(raw)
         topics = json_lib.loads(raw)
-        return [t for t in topics if isinstance(t, str)][:10]
+        result = [t for t in topics if isinstance(t, str)][:10]
+
+        _topics_cache = {"topics": result, "timestamp": now}
+        return result
 
     except Exception as e:
         logger.error(f"Error generating topics: {e}")

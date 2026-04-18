@@ -950,13 +950,18 @@
             loading.classList.add('active');
             resultsContainer.classList.remove('active');
             emptyState.classList.remove('active');
-            document.getElementById('answerBox').classList.remove('active');
+            const answerBox = document.getElementById('answerBox');
+            const answerTextEl = document.getElementById('answerText');
+            answerBox.classList.remove('active');
+            answerTextEl.textContent = '';
             searchButton.disabled = true;
+
+            let answerText = '';
 
             try {
                 const payload = { query, source: sourceFilter.value || null };
 
-                const response = await fetch(`${API_BASE}/answer`, {
+                const response = await fetch(`${API_BASE}/answer/stream`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(payload)
@@ -967,15 +972,47 @@
                     throw new Error(error.detail || 'Search failed');
                 }
 
-                const data = await response.json();
-                displayAnswer(data.answer);
-                displayResults(data.results, query);
+                const reader = response.body.getReader();
+                const decoder = new TextDecoder();
+                let sseBuffer = '';
+
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+
+                    sseBuffer += decoder.decode(value, { stream: true });
+                    const lines = sseBuffer.split('\n');
+                    sseBuffer = lines.pop();
+
+                    for (const line of lines) {
+                        if (!line.startsWith('data: ')) continue;
+                        let event;
+                        try { event = JSON.parse(line.slice(6)); } catch { continue; }
+
+                        if (event.type === 'results') {
+                            loading.classList.remove('active');
+                            displayResults(event.results, query);
+                            // Prime the answer box with blinking cursor
+                            document.getElementById('answerThinking').textContent = '';
+                            answerTextEl.classList.add('answer-typing');
+                            answerBox.classList.add('active');
+                        } else if (event.type === 'token') {
+                            answerText += event.text;
+                            answerTextEl.textContent = answerText;
+                        } else if (event.type === 'done') {
+                            answerTextEl.classList.remove('answer-typing');
+                        } else if (event.type === 'error') {
+                            throw new Error(event.message);
+                        }
+                    }
+                }
             } catch (error) {
                 console.error('Search error:', error);
                 showError(`Search error: ${error.message}`);
                 loading.classList.remove('active');
             } finally {
                 searchButton.disabled = false;
+                answerTextEl.classList.remove('answer-typing');
             }
         }
 
