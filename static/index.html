@@ -1,0 +1,1284 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PDF Semantic Search</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+            background: #f8f9fa;
+            color: #202124;
+        }
+
+        /* Header */
+        .header {
+            background: white;
+            border-bottom: 1px solid #e8e8e8;
+            padding: 16px 24px;
+            position: sticky;
+            top: 0;
+            z-index: 100;
+        }
+
+        .header-content {
+            max-width: 1200px;
+            margin: 0 auto;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            flex: 1;
+        }
+
+        .header-title {
+            font-size: 18px;
+            font-weight: 600;
+            color: #202124;
+        }
+
+        .header-divider {
+            width: 1px;
+            height: 24px;
+            background: #e8e8e8;
+        }
+
+        .header-status {
+            font-size: 13px;
+            color: #5f6368;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .status-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: #34a853;
+        }
+
+        .status-dot.inactive {
+            background: #ea4335;
+        }
+
+        .reindex-button {
+            margin-left: auto;
+            padding: 7px 14px;
+            border: 1px solid #dadce0;
+            border-radius: 6px;
+            background: white;
+            font-size: 13px;
+            font-weight: 500;
+            color: #3c4043;
+            cursor: pointer;
+            font-family: 'Inter', sans-serif;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            transition: all 0.2s;
+            white-space: nowrap;
+        }
+
+        .reindex-button:hover:not(:disabled) {
+            background: #f8f9fa;
+            border-color: #1f73e7;
+            color: #1f73e7;
+        }
+
+        .reindex-button:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+        }
+
+        .reindex-spinner {
+            width: 12px;
+            height: 12px;
+            border: 2px solid #dadce0;
+            border-top-color: #1f73e7;
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+            display: none;
+        }
+
+        .reindex-button.running .reindex-spinner { display: block; }
+        .reindex-button.running .reindex-icon { display: none; }
+
+        /* Main Container */
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 32px 24px;
+        }
+
+        /* Search Section */
+        .search-section {
+            background: white;
+            border-radius: 12px;
+            padding: 24px;
+            margin-bottom: 32px;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+        }
+
+        .search-header {
+            margin-bottom: 20px;
+        }
+
+        .search-title {
+            font-size: 20px;
+            font-weight: 600;
+            margin-bottom: 4px;
+            color: #202124;
+        }
+
+        .search-description {
+            font-size: 13px;
+            color: #5f6368;
+        }
+
+        .search-input-group {
+            display: flex;
+            gap: 12px;
+            margin-bottom: 16px;
+        }
+
+        .search-input {
+            flex: 1;
+            padding: 12px 16px;
+            border: 1px solid #dadce0;
+            border-radius: 8px;
+            font-size: 14px;
+            font-family: 'Inter', sans-serif;
+            transition: all 0.2s;
+        }
+
+        .search-input:focus {
+            outline: none;
+            border-color: #1f73e7;
+            box-shadow: 0 0 0 3px rgba(31, 115, 231, 0.1);
+        }
+
+        .search-button {
+            padding: 12px 24px;
+            background: #1f73e7;
+            color: white;
+            border: none;
+            border-radius: 8px;
+            font-weight: 500;
+            cursor: pointer;
+            transition: all 0.2s;
+            font-size: 14px;
+        }
+
+        .search-button:hover {
+            background: #1666d2;
+        }
+
+        .search-button:disabled {
+            background: #dadce0;
+            cursor: not-allowed;
+        }
+
+        /* Category Chips */
+        .categories-section {
+            margin-bottom: 20px;
+        }
+
+        .categories-label {
+            font-size: 12px;
+            font-weight: 500;
+            color: #5f6368;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            margin-bottom: 10px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .topics-loading {
+            font-size: 11px;
+            color: #9aa0a6;
+            font-weight: 400;
+            text-transform: none;
+            letter-spacing: 0;
+        }
+
+        .categories-chips {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+
+        .category-chip {
+            padding: 6px 14px;
+            border: 1px solid #dadce0;
+            border-radius: 20px;
+            font-size: 13px;
+            font-weight: 500;
+            color: #5f6368;
+            background: white;
+            cursor: pointer;
+            transition: all 0.15s;
+            font-family: 'Inter', sans-serif;
+        }
+
+        .category-chip:hover {
+            border-color: #1f73e7;
+            color: #1f73e7;
+            background: #f0f7ff;
+        }
+
+        .category-chip.active {
+            border-color: #1f73e7;
+            color: #1f73e7;
+            background: #e8f0fe;
+        }
+
+        /* Filter Section */
+        .filter-section {
+            display: flex;
+            gap: 12px;
+            align-items: center;
+        }
+
+        .filter-label {
+            font-size: 12px;
+            font-weight: 500;
+            color: #5f6368;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        .filter-select {
+            padding: 8px 12px;
+            border: 1px solid #dadce0;
+            border-radius: 6px;
+            font-size: 13px;
+            background: white;
+            color: #202124;
+            cursor: pointer;
+            font-family: 'Inter', sans-serif;
+        }
+
+        /* Results Section */
+        .results-section {
+            margin-bottom: 24px;
+        }
+
+        .results-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 16px;
+        }
+
+        .results-count {
+            font-size: 13px;
+            color: #5f6368;
+            font-weight: 500;
+        }
+
+        .loading {
+            text-align: center;
+            padding: 40px;
+            display: none;
+        }
+
+        .loading.active {
+            display: block;
+        }
+
+        .spinner {
+            border: 3px solid #f0f0f0;
+            border-top: 3px solid #1f73e7;
+            border-radius: 50%;
+            width: 32px;
+            height: 32px;
+            animation: spin 1s linear infinite;
+            margin: 0 auto 16px;
+        }
+
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+
+        .loading-text {
+            font-size: 14px;
+            color: #5f6368;
+        }
+
+        /* AI Answer Box */
+        .answer-box {
+            background: linear-gradient(135deg, #f0f7ff 0%, #e8f0fe 100%);
+            border: 1px solid #c5d8f8;
+            border-radius: 12px;
+            padding: 20px 24px;
+            margin-bottom: 16px;
+            display: none;
+        }
+
+        .answer-box.active {
+            display: block;
+        }
+
+        .answer-box-header {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 12px;
+        }
+
+        .answer-box-icon {
+            font-size: 16px;
+        }
+
+        .answer-box-label {
+            font-size: 12px;
+            font-weight: 600;
+            color: #1f73e7;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        .answer-box-thinking {
+            font-size: 13px;
+            color: #5f6368;
+            font-style: italic;
+        }
+
+        .answer-text {
+            font-size: 15px;
+            line-height: 1.7;
+            color: #202124;
+        }
+
+        .answer-typing::after {
+            content: '▋';
+            animation: blink 1s step-end infinite;
+        }
+
+        @keyframes blink {
+            50% { opacity: 0; }
+        }
+
+        /* Results */
+        .results-container {
+            display: none;
+        }
+
+        .results-container.active {
+            display: block;
+        }
+
+        .results-label {
+            font-size: 12px;
+            color: #5f6368;
+            margin-bottom: 12px;
+        }
+
+        /* SERP-style result cards */
+        .result-card {
+            background: white;
+            border-radius: 8px;
+            padding: 16px 20px;
+            margin-bottom: 4px;
+            transition: background 0.15s;
+        }
+
+        .result-card:hover {
+            background: #f8f9fa;
+        }
+
+        .result-source-path {
+            font-size: 12px;
+            color: #5f6368;
+            margin-bottom: 4px;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .result-source-icon {
+            width: 16px;
+            height: 16px;
+            background: #ea4335;
+            border-radius: 2px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 9px;
+            color: white;
+            font-weight: 700;
+            flex-shrink: 0;
+        }
+
+        .result-title-row {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin-bottom: 6px;
+        }
+
+        .result-title {
+            font-size: 18px;
+            font-weight: 400;
+            color: #1a0dab;
+            cursor: pointer;
+            line-height: 1.3;
+            flex: 1;
+        }
+
+        .result-title:hover {
+            text-decoration: underline;
+        }
+
+        .result-snippet {
+            font-size: 14px;
+            color: #4d5156;
+            line-height: 1.58;
+        }
+
+        .result-snippet mark {
+            background: none;
+            color: #202124;
+            font-weight: 600;
+        }
+
+        .page-chips {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            margin: 8px 0 10px;
+        }
+
+        .page-chip {
+            padding: 3px 10px;
+            border: 1px solid #dadce0;
+            border-radius: 12px;
+            font-size: 12px;
+            font-weight: 500;
+            color: #1a0dab;
+            background: white;
+            cursor: pointer;
+            font-family: 'Inter', sans-serif;
+            transition: all 0.15s;
+        }
+
+        .page-chip:hover {
+            background: #f0f7ff;
+            border-color: #1f73e7;
+        }
+
+        .page-snippet {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 8px;
+            align-items: baseline;
+        }
+
+        .page-snippet-label {
+            font-size: 11px;
+            font-weight: 600;
+            color: #5f6368;
+            white-space: nowrap;
+            min-width: 52px;
+        }
+
+        .confidence-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            font-size: 11px;
+            font-weight: 600;
+            padding: 2px 8px;
+            border-radius: 10px;
+            margin-left: 8px;
+            vertical-align: middle;
+        }
+
+        .confidence-high { background: #e6f4ea; color: #137333; }
+        .confidence-mid  { background: #fef7e0; color: #a06000; }
+        .confidence-low  { background: #fce8e6; color: #c5221f; }
+
+        .confidence-bar {
+            width: 36px;
+            height: 4px;
+            border-radius: 2px;
+            background: #e0e0e0;
+            overflow: hidden;
+        }
+
+        .confidence-bar-fill {
+            height: 100%;
+            border-radius: 2px;
+        }
+
+        /* Empty State */
+        .empty-state {
+            text-align: center;
+            padding: 60px 20px;
+            display: none;
+        }
+
+        .empty-state.active {
+            display: block;
+        }
+
+        .empty-icon {
+            font-size: 48px;
+            margin-bottom: 16px;
+        }
+
+        .empty-title {
+            font-size: 18px;
+            font-weight: 600;
+            color: #202124;
+            margin-bottom: 8px;
+        }
+
+        .empty-description {
+            font-size: 14px;
+            color: #5f6368;
+        }
+
+        /* Error Message */
+        .error-message {
+            background: #fce8e6;
+            border: 1px solid #f5bdbd;
+            color: #c5221f;
+            padding: 12px 16px;
+            border-radius: 8px;
+            margin-bottom: 16px;
+            display: none;
+            font-size: 13px;
+        }
+
+        .error-message.active {
+            display: block;
+        }
+
+        /* PDF Viewer Modal */
+        .pdf-modal {
+            display: none;
+            position: fixed;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background: rgba(0,0,0,0.5);
+            z-index: 1000;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .pdf-modal.active {
+            display: flex;
+        }
+
+        .pdf-modal-content {
+            background: white;
+            border-radius: 12px;
+            width: 90%;
+            height: 90%;
+            max-width: 900px;
+            display: flex;
+            flex-direction: column;
+            box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+        }
+
+        .pdf-modal-header {
+            padding: 16px 24px;
+            border-bottom: 1px solid #e8e8e8;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .pdf-modal-title {
+            font-weight: 600;
+            color: #202124;
+            flex: 1;
+        }
+
+        .pdf-modal-close {
+            background: none;
+            border: none;
+            font-size: 24px;
+            color: #5f6368;
+            cursor: pointer;
+            padding: 0;
+            width: 32px;
+            height: 32px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .pdf-modal-close:hover {
+            background: #f8f9fa;
+            border-radius: 6px;
+        }
+
+        .pdf-modal-body {
+            flex: 1;
+            overflow: scroll;
+            padding: 20px;
+            background: #fafafa;
+            box-sizing: border-box;
+            width: 100%;
+            cursor: grab;
+            user-select: none;
+            position: relative;
+        }
+
+        .pdf-modal-body.dragging {
+            cursor: grabbing;
+        }
+
+        .pdf-page {
+            display: inline-block;
+        }
+
+        .pdf-page canvas {
+            display: block;
+        }
+
+        .pdf-page {
+            background: white;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+            margin: 10px 0;
+            border-radius: 8px;
+            overflow: hidden;
+        }
+
+        .pdf-controls {
+            padding: 16px 24px;
+            border-top: 1px solid #e8e8e8;
+            display: flex;
+            justify-content: center;
+            gap: 12px;
+            align-items: center;
+        }
+
+        .pdf-nav-button {
+            padding: 8px 12px;
+            border: 1px solid #dadce0;
+            background: white;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 13px;
+            font-weight: 500;
+            color: #1f73e7;
+            font-family: 'Inter', sans-serif;
+            transition: all 0.2s;
+        }
+
+        .pdf-nav-button:hover:not(:disabled) {
+            background: #f8f9fa;
+        }
+
+        .pdf-nav-button:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        .pdf-page-info {
+            font-size: 13px;
+            color: #5f6368;
+            min-width: 100px;
+            text-align: center;
+        }
+
+        @media (max-width: 768px) {
+            .container {
+                padding: 16px 12px;
+            }
+
+            .search-input-group {
+                flex-direction: column;
+            }
+
+            .search-button {
+                width: 100%;
+            }
+
+            .result-header {
+                flex-direction: column;
+            }
+
+            .pdf-modal-content {
+                width: 95%;
+                height: 95%;
+            }
+        }
+    </style>
+</head>
+<body>
+    <!-- Header -->
+    <div class="header">
+        <div class="header-content">
+            <span class="header-title">&#128269; PDF Search</span>
+            <div class="header-divider"></div>
+            <div class="header-status">
+                <div class="status-dot" id="statusDot"></div>
+                <span id="statusText">Loading...</span>
+            </div>
+            <button class="reindex-button" id="reindexButton" onclick="triggerReindex()">
+                <span class="reindex-spinner"></span>
+                <span class="reindex-icon">&#8635;</span>
+                <span id="reindexLabel">Re-index PDFs</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- Main Container -->
+    <div class="container">
+        <!-- Search Section -->
+        <div class="search-section">
+            <div class="search-header">
+                <div class="search-title">Search Your Documents</div>
+                <div class="search-description">Find information across your PDF collection with natural language</div>
+            </div>
+
+            <div class="error-message" id="errorMessage"></div>
+
+            <div class="search-input-group">
+                <input
+                    type="text"
+                    class="search-input"
+                    id="searchInput"
+                    placeholder="What are you looking for?"
+                    autocomplete="off"
+                />
+                <button class="search-button" id="searchButton">Search</button>
+            </div>
+
+            <div class="categories-section" id="categoriesSection" style="display:none">
+                <div class="categories-label">Topics <span class="topics-loading" id="topicsLoading">Loading...</span></div>
+                <div class="categories-chips" id="categoriesChips"></div>
+            </div>
+
+            <div class="filter-section">
+                <span class="filter-label">Filter by document</span>
+                <select class="filter-select" id="sourceFilter">
+                    <option value="">All documents</option>
+                </select>
+            </div>
+        </div>
+
+        <!-- Results Section -->
+        <div class="results-section">
+            <div class="loading" id="loading">
+                <div class="spinner"></div>
+                <div class="loading-text">Searching...</div>
+            </div>
+
+            <!-- AI Answer Box -->
+            <div class="answer-box" id="answerBox">
+                <div class="answer-box-header">
+                    <span class="answer-box-icon">&#10022;</span>
+                    <span class="answer-box-label">AI Answer</span>
+                    <span class="answer-box-thinking" id="answerThinking"></span>
+                </div>
+                <div class="answer-text" id="answerText"></div>
+            </div>
+
+            <div id="resultsContainer" class="results-container">
+                <div class="results-label" id="resultsCount"></div>
+                <div id="resultsList"></div>
+            </div>
+
+            <div class="empty-state" id="emptyState">
+                <div class="empty-icon">&#128196;</div>
+                <div class="empty-title">No results found</div>
+                <div class="empty-description">Try adjusting your search terms or filters</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- PDF Viewer Modal -->
+    <div class="pdf-modal" id="pdfModal">
+        <div class="pdf-modal-content">
+            <div class="pdf-modal-header">
+                <div class="pdf-modal-title" id="pdfTitle"></div>
+                <button class="pdf-modal-close" onclick="closePdfModal()">&#10005;</button>
+            </div>
+            <div class="pdf-modal-body" id="pdfBody"></div>
+            <div class="pdf-controls">
+                <button class="pdf-nav-button" onclick="zoomOut()">&#8722; Zoom out</button>
+                <div class="pdf-page-info" id="pdfPageInfo"></div>
+                <button class="pdf-nav-button" onclick="zoomIn()">+ Zoom in</button>
+                <button class="pdf-nav-button" onclick="resetZoom()">Reset</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const API_BASE = window.location.origin;
+        let currentPdfPage = null;
+        let currentBaseScale = 1;
+        let currentZoom = 1;
+
+        // DOM Elements
+        const searchInput = document.getElementById('searchInput');
+        const searchButton = document.getElementById('searchButton');
+        const loading = document.getElementById('loading');
+        const resultsContainer = document.getElementById('resultsContainer');
+        const resultsList = document.getElementById('resultsList');
+        const resultsCount = document.getElementById('resultsCount');
+        const emptyState = document.getElementById('emptyState');
+        const sourceFilter = document.getElementById('sourceFilter');
+        const errorMessage = document.getElementById('errorMessage');
+        const statusDot = document.getElementById('statusDot');
+        const statusText = document.getElementById('statusText');
+
+        // Initialize
+        document.addEventListener('DOMContentLoaded', () => {
+            loadStatus();
+            loadSources();
+            loadTopics();
+            searchInput.focus();
+        });
+
+        // Event Listeners
+        searchButton.addEventListener('click', performSearch);
+        searchInput.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') performSearch();
+        });
+        searchInput.addEventListener('input', () => {
+            document.querySelectorAll('.category-chip').forEach(c => c.classList.remove('active'));
+        });
+
+        // ── Status & Sources ──────────────────────────────────────────────
+
+        async function loadStatus() {
+            try {
+                const response = await fetch(`${API_BASE}/status`);
+                if (!response.ok) throw new Error('Status check failed');
+                const data = await response.json();
+                updateStatus(data);
+            } catch (error) {
+                console.error('Status error:', error);
+                statusDot.classList.add('inactive');
+                statusText.textContent = 'Backend unavailable';
+            }
+        }
+
+        function updateStatus(data) {
+            const isHealthy = data.model_loaded && data.qdrant_connected;
+            statusDot.classList.toggle('inactive', !isHealthy);
+            if (isHealthy) {
+                statusText.textContent = `${data.total_documents} PDF${data.total_documents !== 1 ? 's' : ''} indexed`;
+            } else {
+                statusText.textContent = 'Connection error';
+            }
+        }
+
+        async function loadSources() {
+            try {
+                const response = await fetch(`${API_BASE}/sources`);
+                if (!response.ok) throw new Error('Failed to load sources');
+                const sources = await response.json();
+                sources.forEach(source => {
+                    const option = document.createElement('option');
+                    option.value = source;
+                    option.textContent = source;
+                    sourceFilter.appendChild(option);
+                });
+            } catch (error) {
+                console.error('Load sources error:', error);
+            }
+        }
+
+        async function loadTopics() {
+            const section = document.getElementById('categoriesSection');
+            const chips = document.getElementById('categoriesChips');
+            const loadingLabel = document.getElementById('topicsLoading');
+
+            section.style.display = 'block';
+
+            try {
+                const response = await fetch(`${API_BASE}/topics`);
+                if (!response.ok) throw new Error('Failed to load topics');
+                const topics = await response.json();
+
+                loadingLabel.style.display = 'none';
+                chips.innerHTML = '';
+
+                if (topics.length === 0) {
+                    section.style.display = 'none';
+                    return;
+                }
+
+                topics.forEach(topic => {
+                    const chip = document.createElement('button');
+                    chip.className = 'category-chip';
+                    chip.textContent = topic;
+                    chip.addEventListener('click', () => {
+                        document.querySelectorAll('.category-chip').forEach(c => c.classList.remove('active'));
+                        chip.classList.add('active');
+                        searchInput.value = topic;
+                        performSearch();
+                    });
+                    chips.appendChild(chip);
+                });
+            } catch (error) {
+                console.error('Load topics error:', error);
+                section.style.display = 'none';
+            }
+        }
+
+        // ── Main Search ───────────────────────────────────────────────────
+
+        async function performSearch() {
+            const query = searchInput.value.trim();
+            if (!query) {
+                showError('Please enter a search query');
+                return;
+            }
+
+            // Reset state
+            errorMessage.classList.remove('active');
+            loading.classList.add('active');
+            resultsContainer.classList.remove('active');
+            emptyState.classList.remove('active');
+            document.getElementById('answerBox').classList.remove('active');
+            searchButton.disabled = true;
+
+            try {
+                const payload = { query, source: sourceFilter.value || null };
+
+                const response = await fetch(`${API_BASE}/answer`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+
+                if (!response.ok) {
+                    const error = await response.json();
+                    throw new Error(error.detail || 'Search failed');
+                }
+
+                const data = await response.json();
+                displayAnswer(data.answer);
+                displayResults(data.results, query);
+            } catch (error) {
+                console.error('Search error:', error);
+                showError(`Search error: ${error.message}`);
+                loading.classList.remove('active');
+            } finally {
+                searchButton.disabled = false;
+            }
+        }
+
+        // ── Display Helpers ───────────────────────────────────────────────
+
+        function displayAnswer(answer) {
+            const box = document.getElementById('answerBox');
+            const textEl = document.getElementById('answerText');
+            const thinking = document.getElementById('answerThinking');
+
+            thinking.textContent = '';
+            textEl.textContent = answer;
+            box.classList.add('active');
+        }
+
+        function displayResults(results, query) {
+            loading.classList.remove('active');
+
+            if (results.length === 0) {
+                emptyState.classList.add('active');
+                return;
+            }
+
+            // Group by source document
+            const groups = {};
+            results.forEach(r => {
+                if (!groups[r.source]) groups[r.source] = [];
+                groups[r.source].push(r);
+            });
+
+            resultsList.innerHTML = '';
+            const docCount = Object.keys(groups).length;
+            resultsCount.textContent = docCount === 1
+                ? `1 document found`
+                : `${docCount} documents found`;
+
+            Object.entries(groups)
+                .sort(([, a], [, b]) => {
+                    const topA = Math.max(...a.map(c => c.confidence ?? c.score ?? 0));
+                    const topB = Math.max(...b.map(c => c.confidence ?? c.score ?? 0));
+                    return topB - topA;
+                })
+                .forEach(([source, chunks]) => {
+                    const card = createResultCard(source, chunks, query);
+                    resultsList.appendChild(card);
+                });
+
+            resultsContainer.classList.add('active');
+        }
+
+        function highlightTerms(text, query) {
+            const terms = query.split(/\s+/).filter(t => t.length > 2).map(t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+            if (!terms.length) return escapeHtml(text);
+            const regex = new RegExp(`(${terms.join('|')})`, 'gi');
+            return escapeHtml(text).replace(regex, '<mark>$1</mark>');
+        }
+
+        function bestSnippet(text, query, maxLen = 220) {
+            const terms = query.toLowerCase().split(/\s+/).filter(t => t.length > 2);
+            const sentences = text.match(/[^.!?]+[.!?]*/g) || [text];
+            let best = sentences[0];
+            let bestScore = 0;
+            for (const s of sentences) {
+                const lower = s.toLowerCase();
+                const score = terms.reduce((n, t) => n + (lower.includes(t) ? 1 : 0), 0);
+                if (score > bestScore) { bestScore = score; best = s; }
+            }
+            const trimmed = best.trim();
+            return trimmed.length > maxLen ? trimmed.substring(0, maxLen) + '\u2026' : trimmed;
+        }
+
+        function confidenceBadge(confidence) {
+            if (confidence == null) return '';
+            const cls = confidence >= 75 ? 'confidence-high' : confidence >= 45 ? 'confidence-mid' : 'confidence-low';
+            const barColor = confidence >= 75 ? '#34a853' : confidence >= 45 ? '#f9ab00' : '#ea4335';
+            return `<span class="confidence-badge ${cls}">
+                <span class="confidence-bar"><span class="confidence-bar-fill" style="width:${confidence}%;background:${barColor}"></span></span>
+                ${confidence}% match
+            </span>`;
+        }
+
+        function formatMarkdownBold(html) {
+            // Convert **text** to <strong>text</strong> in already-escaped HTML
+            return html.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
+        }
+
+        function createResultCard(source, chunks, query) {
+            const card = document.createElement('div');
+            card.className = 'result-card';
+
+            const name = source.replace(/\.pdf$/i, '').replace(/[_-]/g, ' ');
+            chunks.sort((a, b) => (b.confidence ?? 0) - (a.confidence ?? 0));
+            const pages = [...new Set(chunks.map(c => c.page))];
+            const multiPage = pages.length > 1;
+
+            const pageChips = pages.map(p =>
+                `<button class="page-chip" onclick="viewPdf('${escapeAttr(source)}', ${p})">Page ${p}</button>`
+            ).join('');
+
+            let snippetsHtml = '';
+            if (multiPage) {
+                snippetsHtml = chunks.map(chunk => {
+                    const text = chunk.summary
+                        ? escapeHtml(chunk.summary)
+                        : highlightTerms(bestSnippet(chunk.text, query), query);
+                    return `<div class="page-snippet">
+                        <span class="page-snippet-label">Page ${chunk.page}</span>
+                        <span class="result-snippet">${text}${confidenceBadge(chunk.confidence)}</span>
+                    </div>`;
+                }).join('');
+            } else {
+                const chunk = chunks[0];
+                const text = chunk.summary
+                    ? escapeHtml(chunk.summary)
+                    : highlightTerms(bestSnippet(chunk.text, query), query);
+                snippetsHtml = `<div class="result-snippet">${text}${confidenceBadge(chunk.confidence)}</div>`;
+            }
+
+            card.innerHTML = `
+                <div class="result-source-path">
+                    <span class="result-source-icon">PDF</span>
+                    ${escapeHtml(source)}
+                    &middot; ${pages.length} page${pages.length !== 1 ? 's' : ''} matched
+                </div>
+                <div class="result-title-row">
+                    <div class="result-title" onclick="viewPdf('${escapeAttr(source)}', ${pages[0]})">${escapeHtml(name)}</div>
+                </div>
+                <div class="page-chips">${pageChips}</div>
+                ${snippetsHtml}
+            `;
+
+            return card;
+        }
+
+        function showError(message) {
+            errorMessage.textContent = message;
+            errorMessage.classList.add('active');
+        }
+
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+
+        function escapeAttr(text) {
+            // Escape for use inside HTML attribute single or double quotes
+            return text.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        }
+
+        // ── PDF Viewer ────────────────────────────────────────────────────
+
+        async function viewPdf(filename, page) {
+            try {
+                const pdfUrl = `/pdfs/${encodeURIComponent(filename)}`;
+                const pdf = await pdfjsLib.getDocument(pdfUrl).promise;
+                const pageNum = Math.max(1, Math.min(page, pdf.numPages));
+
+                document.getElementById('pdfTitle').textContent = filename;
+                document.getElementById('pdfPageInfo').textContent = `Page ${pageNum} of ${pdf.numPages}`;
+
+                const modal = document.getElementById('pdfModal');
+                const body = document.getElementById('pdfBody');
+                modal.classList.add('active');
+                body.innerHTML = '';
+
+                // Wait for browser to lay out the modal before measuring width
+                await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+                const pdfPage = await pdf.getPage(pageNum);
+                const availableWidth = body.clientWidth - 40;
+                const baseViewport = pdfPage.getViewport({ scale: 1 });
+                currentBaseScale = Math.min(availableWidth / baseViewport.width, 2.0);
+                currentZoom = 1;
+                currentPdfPage = pdfPage;
+
+                await renderAtScale(pdfPage, currentBaseScale * currentZoom, body);
+            } catch (error) {
+                console.error('Error loading PDF:', error);
+                showError('Could not load PDF. Make sure the file is in the /pdfs folder.');
+            }
+        }
+
+        async function renderAtScale(pdfPage, scale, body) {
+            const viewport = pdfPage.getViewport({ scale });
+            const canvas = document.createElement('canvas');
+            const context = canvas.getContext('2d');
+            canvas.width = viewport.width;
+            canvas.height = viewport.height;
+            canvas.style.display = 'block';
+            await pdfPage.render({ canvasContext: context, viewport }).promise;
+            body.innerHTML = '';
+            const pageDiv = document.createElement('div');
+            pageDiv.className = 'pdf-page';
+            pageDiv.style.margin = 'auto';
+            pageDiv.style.minWidth = viewport.width + 'px';
+            pageDiv.style.minHeight = viewport.height + 'px';
+            pageDiv.appendChild(canvas);
+            const wrapper = document.createElement('div');
+            wrapper.style.display = 'flex';
+            wrapper.style.justifyContent = 'center';
+            wrapper.style.minHeight = '100%';
+            wrapper.style.alignItems = 'flex-start';
+            wrapper.appendChild(pageDiv);
+            body.appendChild(wrapper);
+        }
+
+        async function zoomIn() {
+            if (!currentPdfPage) return;
+            currentZoom = Math.min(currentZoom + 0.25, 4);
+            await renderAtScale(currentPdfPage, currentBaseScale * currentZoom, document.getElementById('pdfBody'));
+        }
+
+        async function zoomOut() {
+            if (!currentPdfPage) return;
+            currentZoom = Math.max(currentZoom - 0.25, 0.25);
+            await renderAtScale(currentPdfPage, currentBaseScale * currentZoom, document.getElementById('pdfBody'));
+        }
+
+        async function resetZoom() {
+            if (!currentPdfPage) return;
+            currentZoom = 1;
+            await renderAtScale(currentPdfPage, currentBaseScale * currentZoom, document.getElementById('pdfBody'));
+        }
+
+        function closePdfModal() {
+            document.getElementById('pdfModal').classList.remove('active');
+            currentPdfPage = null;
+        }
+
+        // Drag-to-pan
+        (function () {
+            const body = document.getElementById('pdfBody');
+            let dragging = false, startX, startY, scrollLeft, scrollTop;
+
+            body.addEventListener('mousedown', e => {
+                dragging = true;
+                startX = e.pageX - body.offsetLeft;
+                startY = e.pageY - body.offsetTop;
+                scrollLeft = body.scrollLeft;
+                scrollTop = body.scrollTop;
+                body.classList.add('dragging');
+            });
+
+            window.addEventListener('mouseup', () => {
+                dragging = false;
+                body.classList.remove('dragging');
+            });
+
+            body.addEventListener('mousemove', e => {
+                if (!dragging) return;
+                e.preventDefault();
+                body.scrollLeft = scrollLeft - (e.pageX - body.offsetLeft - startX);
+                body.scrollTop  = scrollTop  - (e.pageY - body.offsetTop  - startY);
+            });
+        })();
+
+        // ── Re-index ──────────────────────────────────────────────────────
+
+        setInterval(loadStatus, 30000);
+
+        let reindexPollInterval = null;
+
+        async function triggerReindex() {
+            const btn = document.getElementById('reindexButton');
+            const label = document.getElementById('reindexLabel');
+            btn.disabled = true;
+            btn.classList.add('running');
+            label.textContent = 'Scanning...';
+
+            try {
+                await fetch(`${API_BASE}/reindex`, { method: 'POST' });
+                reindexPollInterval = setInterval(pollReindexStatus, 1500);
+            } catch (e) {
+                resetReindexButton('Re-index PDFs');
+            }
+        }
+
+        async function pollReindexStatus() {
+            try {
+                const resp = await fetch(`${API_BASE}/reindex/status`);
+                const data = await resp.json();
+                document.getElementById('reindexLabel').textContent = data.message;
+
+                if (!data.running) {
+                    clearInterval(reindexPollInterval);
+                    reindexPollInterval = null;
+                    await loadStatus();
+                    await loadSources();
+                    setTimeout(() => resetReindexButton('Re-index PDFs'), 3000);
+                }
+            } catch (e) {
+                clearInterval(reindexPollInterval);
+                resetReindexButton('Re-index PDFs');
+            }
+        }
+
+        function resetReindexButton(label) {
+            const btn = document.getElementById('reindexButton');
+            btn.disabled = false;
+            btn.classList.remove('running');
+            document.getElementById('reindexLabel').textContent = label;
+        }
+    </script>
+</body>
+</html>
