@@ -111,6 +111,63 @@
         .reindex-button.running .reindex-spinner { display: block; }
         .reindex-button.running .reindex-icon { display: none; }
 
+        .upload-button {
+            padding: 7px 14px;
+            border: 1px solid #dadce0;
+            border-radius: 6px;
+            background: white;
+            font-size: 13px;
+            font-weight: 500;
+            color: #3c4043;
+            cursor: pointer;
+            font-family: 'Inter', sans-serif;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            transition: all 0.2s;
+            white-space: nowrap;
+        }
+
+        .upload-button:hover:not(:disabled) {
+            background: #f8f9fa;
+            border-color: #34a853;
+            color: #34a853;
+        }
+
+        .upload-button:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+        }
+
+        .upload-button.uploading .reindex-spinner { display: block; }
+        .upload-button.uploading .upload-icon { display: none; }
+
+        .upload-toast {
+            position: fixed;
+            bottom: 24px;
+            right: 24px;
+            padding: 12px 18px;
+            border-radius: 8px;
+            font-size: 13px;
+            font-weight: 500;
+            background: #202124;
+            color: white;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.2);
+            z-index: 9999;
+            opacity: 0;
+            transform: translateY(8px);
+            transition: all 0.2s ease;
+            pointer-events: none;
+        }
+
+        .upload-toast.show {
+            opacity: 1;
+            transform: translateY(0);
+        }
+
+        .upload-toast.success { background: #137333; }
+        .upload-toast.error { background: #c5221f; }
+
         /* Main Container */
         .container {
             max-width: 1200px;
@@ -736,8 +793,15 @@
                 <span class="reindex-icon">&#8635;</span>
                 <span id="reindexLabel">Re-index PDFs</span>
             </button>
+            <input type="file" id="uploadFileInput" accept=".pdf" style="display:none" onchange="uploadPdf(this)">
+            <button class="upload-button" id="uploadButton" onclick="document.getElementById('uploadFileInput').click()">
+                <span class="reindex-spinner"></span>
+                <span class="upload-icon">&#8679;</span>
+                <span id="uploadLabel">Upload PDF</span>
+            </button>
         </div>
     </div>
+    <div class="upload-toast" id="uploadToast"></div>
 
     <!-- Main Container -->
     <div class="container">
@@ -1315,6 +1379,52 @@
             btn.disabled = false;
             btn.classList.remove('running');
             document.getElementById('reindexLabel').textContent = label;
+        }
+
+        // ── Upload PDF ────────────────────────────────────────────────────
+
+        async function uploadPdf(input) {
+            const file = input.files[0];
+            if (!file) return;
+            input.value = '';  // reset so same file can be re-uploaded
+
+            const btn = document.getElementById('uploadButton');
+            const label = document.getElementById('uploadLabel');
+            btn.disabled = true;
+            btn.classList.add('uploading');
+            label.textContent = 'Uploading...';
+
+            const formData = new FormData();
+            formData.append('file', file);
+
+            try {
+                const resp = await fetch(`${API_BASE}/upload`, { method: 'POST', body: formData });
+                const data = await resp.json();
+
+                if (!resp.ok) {
+                    showUploadToast(data.detail || 'Upload failed', 'error');
+                } else if (data.chunks === 0) {
+                    showUploadToast(`Saved "${file.name}" — no text extracted (scanned PDF?)`, 'error');
+                } else {
+                    showUploadToast(`"${file.name}" indexed — ${data.chunks} chunks`, 'success');
+                    await loadSources();
+                    await loadStatus();
+                }
+            } catch (e) {
+                showUploadToast('Upload error: ' + e.message, 'error');
+            } finally {
+                btn.disabled = false;
+                btn.classList.remove('uploading');
+                label.textContent = 'Upload PDF';
+            }
+        }
+
+        function showUploadToast(message, type = '') {
+            const toast = document.getElementById('uploadToast');
+            toast.textContent = message;
+            toast.className = 'upload-toast ' + type;
+            requestAnimationFrame(() => toast.classList.add('show'));
+            setTimeout(() => toast.classList.remove('show'), 4000);
         }
     </script>
 </body>

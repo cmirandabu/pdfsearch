@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Optional
 from collections import Counter
 from pydantic import BaseModel
-from fastapi import FastAPI, HTTPException, BackgroundTasks
+from fastapi import FastAPI, HTTPException, BackgroundTasks, File, UploadFile
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
@@ -685,6 +685,76 @@ async def get_topics():
     except Exception as e:
         logger.error(f"Error generating topics: {e}")
         return []
+
+
+@app.post("/upload")
+async def upload_pdf(file: UploadFile = File(...)):
+    """Upload a PDF, save it to PDF_FOLDER, and index it immediately."""
+    if not file.filename or not file.filename.lower().endswith(".pdf"):
+        raise HTTPException(status_code=400, detail="Only PDF files are accepted")
+    if not model_loaded:
+        raise HTTPException(status_code=503, detail="Model not loaded")
+    if not qdrant_connected:
+        raise HTTPException(status_code=503, detail="Qdrant not connected")
+
+    import json
+    import uuid
+    import fitz
+    from datetime import datetime, timezone
+    from qdrant_client.models import PointStruct
+
+    filename = Path(file.filename).name  # strip any directory components
+    dest = Path(config.PDF_FOLDER) / filename
+
+    content = await file.read()
+    dest.write_bytes(content)
+    logger.info(f"Saved uploaded PDF: {dest}")
+
+    try:
+        doc = fitz.open(str(dest))
+        chunks = []
+        for page_num in range(len(doc)):
+            text = doc[page_num].get_text().strip()
+            if not text:
+                continue
+            words = text.split()
+            stride = config.CHUNK_SIZE - config.CHUNK_OVERLAP
+            for ci, start in enumerate(range(0, len(words), stride)):
+                chunk_words = words[start:start + config.CHUNK_SIZE]
+                if not chunk_words:
+                    break
+                chunks.append({"text": " ".join(chunk_words), "source": filename, "page": page_num + 1, "chunk_index": ci})
+                if start + config.CHUNK_SIZE >= len(words):
+                    break
+        doc.close()
+
+        if not chunks:
+            return {"message": "PDF saved but no text could be extracted (scanned PDF?)", "filename": filename, "chunks": 0}
+
+        texts = [c["text"] for c in chunks]
+        embeddings = model.encode(texts, batch_size=config.BATCH_SIZE, normalize_embeddings=True, show_progress_bar=False)
+
+        points = [
+            PointStruct(
+                id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"{c['source']}::{c['page']}::{c['chunk_index']}")),
+                vector=embeddings[i].tolist(),
+                payload={"source": c["source"], "page": c["page"], "chunk_index": c["chunk_index"], "text": c["text"]},
+            )
+            for i, c in enumerate(chunks)
+        ]
+        qdrant_client.upsert(collection_name=config.COLLECTION_NAME, points=points)
+
+        manifest_path = Path(config.MANIFEST_FILE)
+        manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
+        manifest[filename] = datetime.now(timezone.utc).isoformat()
+        manifest_path.write_text(json.dumps(manifest, indent=2))
+
+        logger.info(f"Indexed {filename}: {len(chunks)} chunks")
+        return {"message": "Successfully indexed", "filename": filename, "chunks": len(chunks)}
+
+    except Exception as e:
+        logger.error(f"Error indexing uploaded PDF {filename}: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to index PDF: {str(e)}")
 
 
 @app.get("/reindex/status")
