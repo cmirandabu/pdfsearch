@@ -1,0 +1,1067 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Research Galaxy</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <script src="https://cdn.plot.ly/plotly-2.27.0.min.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background: #0d1321;
+            color: #e2e8f0;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        /* ── Top bar ─────────────────────────────────── */
+        .topbar {
+            background: #0f1a2e;
+            border-bottom: 1px solid #1e3050;
+            padding: 0 20px;
+            height: 48px;
+            display: flex;
+            align-items: center;
+            gap: 14px;
+            flex-shrink: 0;
+        }
+
+        .back-link {
+            color: #60a5fa;
+            text-decoration: none;
+            font-size: 13px;
+            font-weight: 500;
+            display: flex;
+            align-items: center;
+            gap: 5px;
+            white-space: nowrap;
+        }
+        .back-link:hover { color: #93c5fd; }
+
+        .divider { width: 1px; height: 20px; background: #1e3050; flex-shrink: 0; }
+
+        .topbar-title {
+            font-size: 13px;
+            font-weight: 600;
+            color: #e2e8f0;
+            white-space: nowrap;
+        }
+        .topbar-title span { color: #7e95b5; font-weight: 400; }
+
+        .topbar-right {
+            margin-left: auto;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .search-box {
+            padding: 5px 11px;
+            background: #0d1321;
+            border: 1px solid #1e3050;
+            border-radius: 6px;
+            color: #e2e8f0;
+            font-size: 12px;
+            font-family: 'Inter', sans-serif;
+            width: 200px;
+        }
+        .search-box::placeholder { color: #3d5580; }
+        .search-box:focus { outline: none; border-color: #3b82f6; }
+
+        .btn {
+            padding: 5px 12px;
+            border-radius: 6px;
+            font-size: 12px;
+            font-weight: 500;
+            font-family: 'Inter', sans-serif;
+            cursor: pointer;
+            border: 1px solid #1e3050;
+            background: #162032;
+            color: #94a3b8;
+            transition: all 0.15s;
+            white-space: nowrap;
+        }
+        .btn:hover { background: #1e3050; color: #e2e8f0; }
+        .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+        /* ── Main layout ─────────────────────────────── */
+        .main {
+            flex: 1;
+            display: flex;
+            overflow: hidden;
+        }
+
+        /* ── Left sidebar ────────────────────────────── */
+        .sidebar {
+            width: 270px;
+            flex-shrink: 0;
+            background: #0f1a2e;
+            border-right: 1px solid #1e3050;
+            overflow-y: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 0;
+        }
+        .sidebar::-webkit-scrollbar { width: 4px; }
+        .sidebar::-webkit-scrollbar-track { background: transparent; }
+        .sidebar::-webkit-scrollbar-thumb { background: #1e3050; border-radius: 2px; }
+
+        .section {
+            padding: 14px 16px;
+            border-bottom: 1px solid #1a2840;
+        }
+
+        .section-title {
+            font-size: 10px;
+            font-weight: 700;
+            color: #3d5580;
+            text-transform: uppercase;
+            letter-spacing: 0.8px;
+            margin-bottom: 10px;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+        .section-title::after {
+            content: '';
+            flex: 1;
+            height: 1px;
+            background: #1a2840;
+        }
+
+        /* Keywords / tags */
+        .tag-wrap {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 5px;
+        }
+
+        .kw-tag {
+            padding: 3px 8px;
+            border-radius: 4px;
+            font-size: 11px;
+            font-weight: 500;
+            cursor: pointer;
+            border: 1px solid transparent;
+            transition: opacity 0.15s;
+            white-space: nowrap;
+        }
+        .kw-tag:hover { opacity: 0.8; }
+        .kw-tag.dimmed { opacity: 0.25; }
+
+        /* Coverage chart */
+        .chart-row {
+            display: grid;
+            grid-template-columns: 80px 1fr 28px;
+            align-items: center;
+            gap: 6px;
+            padding: 4px 0;
+            cursor: pointer;
+            border-radius: 3px;
+            transition: opacity 0.15s;
+        }
+        .chart-row:hover { opacity: 0.85; }
+        .chart-row.dimmed { opacity: 0.2; }
+
+        .chart-label {
+            font-size: 10px;
+            color: #7e95b5;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .chart-bar-track {
+            background: #162032;
+            border-radius: 2px;
+            height: 5px;
+            overflow: hidden;
+        }
+        .chart-bar {
+            height: 100%;
+            border-radius: 2px;
+            transition: width 0.4s ease;
+        }
+        .chart-count {
+            font-size: 10px;
+            color: #3d5580;
+            text-align: right;
+        }
+
+        /* Year distribution */
+        .year-chart-wrap { width: 100%; }
+        .year-bars {
+            display: flex;
+            align-items: flex-end;
+            gap: 2px;
+            height: 44px;
+        }
+        .year-bar-col {
+            flex: 1;
+            display: flex;
+            align-items: flex-end;
+            cursor: pointer;
+        }
+        .year-bar {
+            width: 100%;
+            border-radius: 2px 2px 0 0;
+            background: #2563eb;
+            min-height: 2px;
+            transition: background 0.15s, opacity 0.15s;
+        }
+        .year-bar-col:hover .year-bar { background: #60a5fa; }
+        .year-bar-col.active .year-bar { background: #f59e0b; }
+        .year-bar-col.dimmed .year-bar { opacity: 0.2; }
+        .year-labels {
+            display: flex;
+            gap: 2px;
+            margin-top: 3px;
+            overflow: hidden;
+        }
+        .year-label {
+            flex: 1;
+            font-size: 8px;
+            color: #3d5580;
+            text-align: center;
+            white-space: nowrap;
+            overflow: hidden;
+        }
+
+        /* Top papers */
+        .paper-row {
+            display: grid;
+            grid-template-columns: 18px 8px 1fr 26px;
+            align-items: center;
+            gap: 6px;
+            padding: 4px 0;
+            border-radius: 3px;
+            transition: opacity 0.15s;
+        }
+        .paper-row.clickable { cursor: pointer; }
+        .paper-row.clickable:hover { opacity: 0.8; }
+        .paper-rank {
+            font-size: 10px;
+            color: #3d5580;
+            text-align: right;
+        }
+        .paper-dot {
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            flex-shrink: 0;
+        }
+        .paper-name {
+            font-size: 10px;
+            color: #94a3b8;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .paper-score {
+            font-size: 10px;
+            color: #3d5580;
+            text-align: right;
+        }
+
+        /* Stats row */
+        .stats-row {
+            display: flex;
+            gap: 12px;
+        }
+        .stat-box {
+            flex: 1;
+            background: #162032;
+            border: 1px solid #1a2840;
+            border-radius: 6px;
+            padding: 8px 10px;
+        }
+        .stat-value {
+            font-size: 18px;
+            font-weight: 700;
+            color: #60a5fa;
+            line-height: 1;
+        }
+        .stat-label {
+            font-size: 10px;
+            color: #3d5580;
+            margin-top: 3px;
+        }
+
+        /* ── Plot area ───────────────────────────────── */
+        .plot-area {
+            flex: 1;
+            position: relative;
+            overflow: hidden;
+        }
+
+        /* ── Insights panel ──────────────────────────── */
+        .insights-panel { width:0; flex-shrink:0; background:#0f1a2e; overflow:hidden; transition:width .2s ease; display:flex; flex-direction:column; border-left:0px solid #1e3050; }
+        .insights-panel.open { width:320px; border-left-width:1px; }
+        .ip-header { padding:14px 16px 10px; border-bottom:1px solid #1e3050; display:flex; justify-content:space-between; align-items:flex-start; flex-shrink:0; }
+        .ip-cluster-name { font-size:12px; font-weight:600; color:#e2e8f0; margin-bottom:2px; }
+        .ip-paper-count { font-size:10px; color:#3d5580; }
+        .ip-close { background:none; border:none; color:#3d5580; cursor:pointer; font-size:16px; padding:0 0 0 8px; line-height:1; }
+        .ip-close:hover { color:#94a3b8; }
+        .ip-presets { padding:10px 12px; display:flex; flex-wrap:wrap; gap:5px; border-bottom:1px solid #1a2840; flex-shrink:0; }
+        .ip-preset { font-size:10px; padding:4px 9px; border:1px solid #1e3050; border-radius:4px; background:#162032; color:#7e95b5; cursor:pointer; font-family:inherit; transition:all .12s; }
+        .ip-preset:hover { background:#1e3050; color:#e2e8f0; }
+        .ip-input-row { padding:10px 12px; display:flex; gap:6px; border-bottom:1px solid #1a2840; flex-shrink:0; }
+        .ip-input { flex:1; background:#0d1321; border:1px solid #1e3050; border-radius:5px; color:#e2e8f0; font-size:11px; font-family:inherit; padding:5px 8px; }
+        .ip-input:focus { outline:none; border-color:#3b82f6; }
+        .ip-ask { padding:5px 12px; border-radius:5px; font-size:11px; font-weight:600; font-family:inherit; cursor:pointer; border:none; background:#3b82f6; color:#fff; transition:background .12s; flex-shrink:0; }
+        .ip-ask:hover { background:#2563eb; }
+        .ip-ask:disabled { opacity:.4; cursor:not-allowed; }
+        .ip-response { flex:1; overflow-y:auto; padding:12px; font-size:11.5px; line-height:1.65; color:#94a3b8; }
+        .ip-response::-webkit-scrollbar { width:4px; }
+        .ip-response::-webkit-scrollbar-thumb { background:#1e3050; border-radius:2px; }
+        .ip-thinking { color:#3d5580; font-style:italic; }
+        .ip-error { color:#ef4444; font-size:11px; }
+        .ip-h2 { font-size:12px; font-weight:700; color:#e2e8f0; margin:10px 0 4px; }
+        .ip-bullet { padding-left:14px; position:relative; margin-bottom:4px; }
+        .ip-bullet::before { content:'•'; position:absolute; left:0; color:#3b82f6; }
+
+        #galaxyPlot {
+            width: 100%;
+            height: 100%;
+        }
+
+        /* ── Loading overlay ─────────────────────────── */
+        .loading-overlay {
+            position: absolute;
+            inset: 0;
+            background: #0d1321;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 18px;
+            z-index: 20;
+        }
+        .loading-overlay.hidden { display: none; }
+
+        .stars-bg {
+            position: absolute;
+            inset: 0;
+            overflow: hidden;
+            pointer-events: none;
+        }
+        .star {
+            position: absolute;
+            background: #60a5fa;
+            border-radius: 50%;
+            animation: twinkle var(--d) ease-in-out infinite alternate;
+        }
+        @keyframes twinkle { from { opacity: 0.05; } to { opacity: 0.5; } }
+
+        .spinner {
+            width: 44px;
+            height: 44px;
+            border: 3px solid #1e3050;
+            border-top-color: #3b82f6;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+            position: relative;
+            z-index: 1;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        .loading-title { font-size: 18px; font-weight: 600; position: relative; z-index: 1; }
+        .loading-sub {
+            font-size: 12px;
+            color: #7e95b5;
+            text-align: center;
+            max-width: 320px;
+            line-height: 1.6;
+            position: relative;
+            z-index: 1;
+        }
+        .loading-status { font-size: 11px; color: #3d5580; position: relative; z-index: 1; }
+
+        .error-banner {
+            position: absolute;
+            inset: 0;
+            display: none;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 10px;
+            color: #f87171;
+        }
+        .error-banner.visible { display: flex; }
+    </style>
+</head>
+<body>
+
+<!-- Top bar -->
+<div class="topbar">
+    <a class="back-link" href="/">&#8592; Search</a>
+    <div class="divider"></div>
+    <span class="topbar-title">Research Galaxy &nbsp;<span id="paperCountSpan"></span></span>
+    <div class="topbar-right">
+        <input class="search-box" id="searchBox" placeholder="&#128269; Highlight papers&hellip;" type="text">
+        <button class="btn" onclick="clearHighlight()">Clear</button>
+        <button class="btn" id="refreshBtn" onclick="refreshGalaxy()">&#8635; Refresh</button>
+    </div>
+</div>
+
+<div class="main">
+
+    <!-- Left sidebar (hidden until data loads) -->
+    <div class="sidebar" id="sidebar" style="display:none">
+
+        <!-- Overview stats -->
+        <div class="section">
+            <div class="stats-row">
+                <div class="stat-box">
+                    <div class="stat-value" id="statPapers">—</div>
+                    <div class="stat-label">Papers</div>
+                </div>
+                <div class="stat-box">
+                    <div class="stat-value" id="statClusters">—</div>
+                    <div class="stat-label">Research Areas</div>
+                </div>
+                <div class="stat-box">
+                    <div class="stat-value" id="statYears">—</div>
+                    <div class="stat-label">Year Range</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Top Research Themes (keywords) -->
+        <div class="section">
+            <div class="section-title">Top Research Themes</div>
+            <div class="tag-wrap" id="keywordTags"></div>
+        </div>
+
+        <!-- Research Area Coverage -->
+        <div class="section">
+            <div class="section-title">Coverage by Research Area</div>
+            <div id="clusterChart"></div>
+        </div>
+
+        <!-- Publication Timeline -->
+        <div class="section" id="timelineSection" style="display:none">
+            <div class="section-title">Publication Timeline</div>
+            <div class="year-chart-wrap">
+                <div class="year-bars" id="yearBars"></div>
+                <div class="year-labels" id="yearLabels"></div>
+            </div>
+            <div style="font-size:10px;color:#3d5580;margin-top:5px" id="yearRange"></div>
+        </div>
+
+        <!-- Most Comprehensive Papers -->
+        <div class="section">
+            <div class="section-title">Most Comprehensive Papers</div>
+            <div id="topPapers"></div>
+            <div style="font-size:10px;color:#3d5580;margin-top:6px">Ranked by content depth (pages indexed)</div>
+        </div>
+
+        <!-- Tips -->
+        <div class="section">
+            <div class="section-title">How to use</div>
+            <div style="font-size:10px;color:#7e95b5;line-height:1.7">
+                &#128197; Click a dot to open the paper<br>
+                &#128269; Scroll to zoom &bull; drag to pan<br>
+                &#128278; Click a theme tag to isolate its cluster<br>
+                &#128270; Use the search bar above to highlight by name
+            </div>
+        </div>
+
+    </div>
+
+    <!-- Plot area -->
+    <div class="plot-area">
+
+        <div class="loading-overlay" id="loadingOverlay">
+            <div class="stars-bg" id="starsBg"></div>
+            <div class="spinner"></div>
+            <div class="loading-title">Building your Research Galaxy&hellip;</div>
+            <div class="loading-sub">
+                Mapping <strong>your papers</strong> into a 2-D similarity space using UMAP.<br>
+                Papers close together share similar topics.
+            </div>
+            <div class="loading-status" id="loadingStatus">Connecting&hellip;</div>
+        </div>
+
+        <div class="error-banner" id="errorBanner">
+            <div style="font-size:28px">&#9888;</div>
+            <div id="errorText">Failed to load galaxy data.</div>
+            <button class="btn" onclick="loadGalaxy(false)">Retry</button>
+        </div>
+
+        <div id="galaxyPlot"></div>
+    </div>
+
+    <!-- Insights panel -->
+    <div class="insights-panel" id="insightsPanel">
+        <div class="ip-header">
+            <div>
+                <div class="ip-cluster-name" id="ipClusterName"></div>
+                <div class="ip-paper-count" id="ipPaperCount"></div>
+            </div>
+            <button class="ip-close" onclick="closeInsights()">&#x2715;</button>
+        </div>
+        <div class="ip-presets">
+            <button class="ip-preset" onclick="askPreset(this)">Summarize main findings</button>
+            <button class="ip-preset" onclick="askPreset(this)">Emerging trends</button>
+            <button class="ip-preset" onclick="askPreset(this)">Key clinical implications</button>
+            <button class="ip-preset" onclick="askPreset(this)">Compare methodologies</button>
+            <button class="ip-preset" onclick="askPreset(this)">Gaps in the research</button>
+        </div>
+        <div class="ip-input-row">
+            <input class="ip-input" id="ipInput" placeholder="Ask anything about this cluster…" onkeydown="if(event.key==='Enter')askInsights()">
+            <button class="ip-ask" id="ipAskBtn" onclick="askInsights()">Ask</button>
+        </div>
+        <div class="ip-response" id="ipResponse"></div>
+    </div>
+
+</div>
+
+<script>
+    const CLUSTER_COLORS = [
+        '#3b82f6','#22c55e','#ef4444','#a855f7','#f59e0b',
+        '#06b6d4','#84cc16','#f97316','#8b5cf6','#14b8a6',
+        '#ec4899','#64748b','#0ea5e9','#d946ef','#f43f5e',
+    ];
+
+    let galaxyData = null;
+    let activeCluster = null;
+    let activeYear = null;
+
+    // Starfield during loading
+    (function () {
+        const container = document.getElementById('starsBg');
+        for (let i = 0; i < 150; i++) {
+            const s = document.createElement('div');
+            s.className = 'star';
+            const sz = Math.random() * 2 + 0.5;
+            s.style.cssText = `width:${sz}px;height:${sz}px;left:${Math.random()*100}%;top:${Math.random()*100}%;--d:${(Math.random()*4+1).toFixed(1)}s;animation-delay:${(Math.random()*4).toFixed(1)}s`;
+            container.appendChild(s);
+        }
+    })();
+
+    function hexToRgba(hex, alpha) {
+        const r = parseInt(hex.slice(1, 3), 16);
+        const g = parseInt(hex.slice(3, 5), 16);
+        const b = parseInt(hex.slice(5, 7), 16);
+        return `rgba(${r},${g},${b},${alpha})`;
+    }
+
+    // ── Data loading ──────────────────────────────────────────────────────────
+
+    async function loadGalaxy(forceRefresh = false) {
+        document.getElementById('loadingOverlay').classList.remove('hidden');
+        document.getElementById('errorBanner').classList.remove('visible');
+        document.getElementById('sidebar').style.display = 'none';
+
+        try {
+            await pollForData(forceRefresh);
+        } catch (e) {
+            document.getElementById('loadingOverlay').classList.add('hidden');
+            document.getElementById('errorBanner').classList.add('visible');
+            document.getElementById('errorText').textContent = e.message || 'Failed to load galaxy data.';
+        }
+    }
+
+    async function pollForData(forceRefresh) {
+        const baseUrl = forceRefresh ? '/galaxy/data?refresh=true' : '/galaxy/data';
+        let attempts = 0;
+
+        while (true) {
+            attempts++;
+            const resp = await fetch(baseUrl);
+
+            if (resp.status === 202) {
+                document.getElementById('loadingStatus').textContent =
+                    `Computing UMAP projection… (${attempts * 3}s elapsed — first run takes ~60s)`;
+                await new Promise(r => setTimeout(r, 3000));
+                continue;
+            }
+
+            if (!resp.ok) {
+                const err = await resp.json().catch(() => ({}));
+                throw new Error(err.detail || `Server error ${resp.status}`);
+            }
+
+            const raw = await resp.json();
+
+            // Support both old flat-array format and new object format
+            if (Array.isArray(raw)) {
+                galaxyData = { points: raw, clusters: [], top_papers: [], year_distribution: [] };
+            } else {
+                galaxyData = raw;
+            }
+
+            if (!galaxyData.points || !galaxyData.points.length) {
+                throw new Error('No data returned — make sure PDFs are indexed.');
+            }
+
+            document.getElementById('loadingOverlay').classList.add('hidden');
+            renderAll(galaxyData);
+            return;
+        }
+    }
+
+    function refreshGalaxy() {
+        document.getElementById('refreshBtn').disabled = true;
+        loadGalaxy(true).finally(() => {
+            document.getElementById('refreshBtn').disabled = false;
+        });
+    }
+
+    // ── Render ────────────────────────────────────────────────────────────────
+
+    function renderAll(data) {
+        const n = data.points.length;
+        document.getElementById('paperCountSpan').textContent =
+            `— ${n.toLocaleString()} paper${n !== 1 ? 's' : ''}`;
+        buildSidebar(data);
+        renderGalaxy(data);
+        document.getElementById('sidebar').style.display = 'flex';
+    }
+
+    function renderGalaxy(data) {
+        const { points, clusters } = data;
+
+        // Group points by cluster
+        const byCluster = {};
+        points.forEach(p => {
+            (byCluster[p.cluster] = byCluster[p.cluster] || []).push(p);
+        });
+        const clusterIds = Object.keys(byCluster).map(Number).sort((a, b) => a - b);
+
+        // Scatter traces — one per cluster
+        const traces = clusterIds.map(cid => {
+            const pts = byCluster[cid];
+            const color = CLUSTER_COLORS[cid % CLUSTER_COLORS.length];
+            return {
+                type: 'scattergl',
+                mode: 'markers',
+                name: `Cluster ${cid + 1}`,
+                x: pts.map(p => p.x),
+                y: pts.map(p => p.y),
+                customdata: pts.map(p => ({ source: p.source, label: p.label, url: p.url, cluster: p.cluster })),
+                marker: {
+                    color,
+                    size: 7,
+                    opacity: 0.85,
+                    line: { width: 0 },
+                },
+                hovertemplate:
+                    '<b style="font-size:12px">%{customdata.label}</b>' +
+                    '<br><span style="color:#7e95b5;font-size:11px">%{customdata.source}</span>' +
+                    '<extra></extra>',
+            };
+        });
+
+        // Cluster bubble halos (data-coordinate circles, scale with zoom)
+        const shapes = [];
+        const annotations = [];
+
+        if (clusters && clusters.length) {
+            clusters.forEach(c => {
+                const pts = byCluster[c.id] || [];
+                let maxDist = 0.4;
+                pts.forEach(p => {
+                    const d = Math.sqrt((p.x - c.centroid_x) ** 2 + (p.y - c.centroid_y) ** 2);
+                    if (d > maxDist) maxDist = d;
+                });
+                const r = maxDist * 1.15 + 0.3;
+                const color = CLUSTER_COLORS[c.id % CLUSTER_COLORS.length];
+
+                shapes.push({
+                    type: 'circle',
+                    xref: 'x', yref: 'y',
+                    x0: c.centroid_x - r, y0: c.centroid_y - r,
+                    x1: c.centroid_x + r, y1: c.centroid_y + r,
+                    fillcolor: hexToRgba(color, 0.06),
+                    line: { color: hexToRgba(color, 0.22), width: 1 },
+                    layer: 'below',
+                });
+
+                const topKw = c.keywords.slice(0, 2);
+                const labelText = topKw.length
+                    ? topKw.map(w => w.toUpperCase()).join('<br>')
+                    : `AREA ${c.id + 1}`;
+
+                annotations.push({
+                    x: c.centroid_x,
+                    y: c.centroid_y,
+                    xref: 'x', yref: 'y',
+                    text: labelText,
+                    showarrow: false,
+                    font: {
+                        color: 'rgba(226, 232, 240, 0.65)',
+                        size: 9,
+                        family: 'Inter, sans-serif',
+                    },
+                    align: 'center',
+                    xanchor: 'center',
+                    yanchor: 'middle',
+                    bgcolor: 'rgba(0,0,0,0)',
+                    bordercolor: 'rgba(0,0,0,0)',
+                });
+            });
+        }
+
+        const layout = {
+            paper_bgcolor: '#0d1321',
+            plot_bgcolor: '#0d1321',
+            font: { family: 'Inter, sans-serif', color: '#7e95b5' },
+            showlegend: false,
+            margin: { t: 16, r: 16, b: 16, l: 16 },
+            xaxis: { showgrid: false, zeroline: false, showticklabels: false, showline: false },
+            yaxis: { showgrid: false, zeroline: false, showticklabels: false, showline: false },
+            hovermode: 'closest',
+            shapes,
+            annotations,
+        };
+
+        Plotly.newPlot('galaxyPlot', traces, layout, { displayModeBar: false, responsive: true, scrollZoom: true });
+
+        document.getElementById('galaxyPlot').on('plotly_click', evt => {
+            const cd = evt.points[0].customdata;
+            if (cd.url) window.open(cd.url, '_blank');
+        });
+    }
+
+    // ── Sidebar ───────────────────────────────────────────────────────────────
+
+    function buildSidebar(data) {
+        const { points, clusters, top_papers, year_distribution } = data;
+
+        // Stats
+        document.getElementById('statPapers').textContent = points.length.toLocaleString();
+        document.getElementById('statClusters').textContent = clusters.length || '—';
+
+        if (year_distribution && year_distribution.length >= 2) {
+            const years = year_distribution.map(y => y.year);
+            document.getElementById('statYears').textContent =
+                `${years[0]}–${years[years.length - 1]}`;
+        }
+
+        // Keywords
+        buildKeywordTags(clusters);
+
+        // Coverage chart
+        buildCoverageChart(clusters);
+
+        // Publication timeline
+        if (year_distribution && year_distribution.length > 1) {
+            buildYearChart(year_distribution);
+            document.getElementById('timelineSection').style.display = 'block';
+        }
+
+        // Top papers
+        buildTopPapers(top_papers || []);
+    }
+
+    function buildKeywordTags(clusters) {
+        const container = document.getElementById('keywordTags');
+        container.innerHTML = '';
+        if (!clusters || !clusters.length) {
+            container.textContent = 'No keyword data available.';
+            return;
+        }
+        [...clusters].sort((a, b) => b.paper_count - a.paper_count).forEach(c => {
+            const color = CLUSTER_COLORS[c.id % CLUSTER_COLORS.length];
+            c.keywords.slice(0, 3).forEach(kw => {
+                const tag = document.createElement('span');
+                tag.className = 'kw-tag';
+                tag.textContent = kw;
+                tag.style.background = hexToRgba(color, 0.14);
+                tag.style.color = color;
+                tag.style.borderColor = hexToRgba(color, 0.35);
+                tag.dataset.cluster = c.id;
+                tag.title = `Click to isolate this research area`;
+                tag.addEventListener('click', () => toggleCluster(c.id));
+                container.appendChild(tag);
+            });
+        });
+    }
+
+    function buildCoverageChart(clusters) {
+        const container = document.getElementById('clusterChart');
+        container.innerHTML = '';
+        if (!clusters || !clusters.length) return;
+
+        const maxCount = Math.max(...clusters.map(c => c.paper_count));
+        const sorted = [...clusters].sort((a, b) => b.paper_count - a.paper_count);
+
+        sorted.forEach(c => {
+            const color = CLUSTER_COLORS[c.id % CLUSTER_COLORS.length];
+            const pct = ((c.paper_count / maxCount) * 100).toFixed(0);
+            const label = c.keywords.slice(0, 2)
+                .map(w => w.charAt(0).toUpperCase() + w.slice(1))
+                .join(' / ') || `Area ${c.id + 1}`;
+
+            const row = document.createElement('div');
+            row.className = 'chart-row';
+            row.dataset.cluster = c.id;
+            row.title = label;
+            row.innerHTML = `
+                <div class="chart-label">${label}</div>
+                <div class="chart-bar-track">
+                    <div class="chart-bar" style="width:${pct}%;background:${color}"></div>
+                </div>
+                <div class="chart-count">${c.paper_count}</div>
+            `;
+            row.addEventListener('click', () => toggleCluster(c.id));
+            container.appendChild(row);
+        });
+    }
+
+    function buildYearChart(yearDist) {
+        const barsContainer = document.getElementById('yearBars');
+        const labelsContainer = document.getElementById('yearLabels');
+        barsContainer.innerHTML = '';
+        labelsContainer.innerHTML = '';
+
+        const maxCount = Math.max(...yearDist.map(y => y.count));
+        const chartHeight = 40;
+        // Show a label every Nth bar so they don't overlap
+        const n = yearDist.length;
+        const labelEvery = n > 20 ? 5 : n > 12 ? 3 : n > 8 ? 2 : 1;
+
+        yearDist.forEach(({ year, count }, idx) => {
+            const barH = Math.max(2, Math.round((count / maxCount) * chartHeight));
+
+            const col = document.createElement('div');
+            col.className = 'year-bar-col';
+            col.dataset.year = year;
+            col.title = `${year}: ${count} paper${count !== 1 ? 's' : ''} — click to highlight`;
+            col.innerHTML = `<div class="year-bar" style="height:${barH}px"></div>`;
+            col.addEventListener('click', () => toggleYear(year));
+            barsContainer.appendChild(col);
+
+            const lbl = document.createElement('div');
+            lbl.className = 'year-label';
+            lbl.textContent = (idx % labelEvery === 0) ? `'${year.slice(2)}` : '';
+            labelsContainer.appendChild(lbl);
+        });
+
+        const years = yearDist.map(y => y.year);
+        const totalYearPapers = yearDist.reduce((s, y) => s + y.count, 0);
+        document.getElementById('yearRange').textContent =
+            `${years[0]}–${years[years.length - 1]} · ${totalYearPapers} papers with year`;
+    }
+
+    function buildTopPapers(topPapers) {
+        const container = document.getElementById('topPapers');
+        container.innerHTML = '';
+        if (!topPapers.length) {
+            container.textContent = 'No data.';
+            return;
+        }
+
+        const maxChunks = Math.max(...topPapers.map(p => p.chunk_count));
+        topPapers.slice(0, 15).forEach((p, i) => {
+            const color = CLUSTER_COLORS[p.cluster % CLUSTER_COLORS.length];
+            const name = p.source.replace(/\.pdf$/i, '').replace(/_/g, ' ');
+            const displayName = name.length > 30 ? name.slice(0, 27) + '…' : name;
+            const score = Math.round((p.chunk_count / maxChunks) * 100);
+
+            const row = document.createElement('div');
+            row.className = 'paper-row' + (p.url ? ' clickable' : '');
+            row.title = name;
+            row.innerHTML = `
+                <span class="paper-rank">${i + 1}</span>
+                <span class="paper-dot" style="background:${color}"></span>
+                <span class="paper-name">${displayName}</span>
+                <span class="paper-score">${score}</span>
+            `;
+            if (p.url) row.addEventListener('click', () => window.open(p.url, '_blank'));
+            container.appendChild(row);
+        });
+    }
+
+    // ── Cluster toggle ────────────────────────────────────────────────────────
+
+    function toggleCluster(cid) {
+        if (activeCluster === cid) {
+            activeCluster = null;
+            resetHighlight();
+            closeInsights();
+        } else {
+            activeCluster = cid;
+            applyClusterFilter(cid);
+            openInsightsForCluster(cid);
+        }
+    }
+
+    function applyClusterFilter(cid) {
+        // Dim sidebar items
+        document.querySelectorAll('.kw-tag').forEach(el => {
+            el.classList.toggle('dimmed', Number(el.dataset.cluster) !== cid);
+        });
+        document.querySelectorAll('.chart-row').forEach(el => {
+            el.classList.toggle('dimmed', Number(el.dataset.cluster) !== cid);
+        });
+
+        // Dim plot traces
+        const plot = document.getElementById('galaxyPlot');
+        if (!plot.data) return;
+        const opacities = plot.data.map(trace =>
+            (trace.customdata[0]?.cluster === cid ? 0.9 : 0.04)
+        );
+        Plotly.restyle('galaxyPlot', { 'marker.opacity': opacities });
+    }
+
+    function resetHighlight() {
+        activeCluster = null;
+        activeYear = null;
+        document.querySelectorAll('.kw-tag, .chart-row').forEach(el => el.classList.remove('dimmed'));
+        document.querySelectorAll('.year-bar-col').forEach(el => el.classList.remove('active', 'dimmed'));
+        const plot = document.getElementById('galaxyPlot');
+        if (plot.data) Plotly.restyle('galaxyPlot', { 'marker.size': 7, 'marker.opacity': 0.85 });
+    }
+
+    function toggleYear(year) {
+        if (activeYear === year) {
+            activeYear = null;
+            resetHighlight();
+        } else {
+            activeYear = year;
+            activeCluster = null;
+            highlightYear(year);
+        }
+    }
+
+    function highlightYear(year) {
+        // Year bar visual state
+        document.querySelectorAll('.year-bar-col').forEach(el => {
+            el.classList.toggle('active', el.dataset.year === year);
+            el.classList.toggle('dimmed', el.dataset.year !== year);
+        });
+
+        // Dim cluster tags/rows (year filter overrides cluster filter)
+        document.querySelectorAll('.kw-tag, .chart-row').forEach(el => el.classList.remove('dimmed'));
+
+        // Highlight matching papers on the plot
+        const plot = document.getElementById('galaxyPlot');
+        if (!plot.data) return;
+
+        const yearRe = new RegExp(`(?<![0-9])${year}(?![0-9])`);
+        const sizes = plot.data.map(trace =>
+            trace.customdata.map(cd => yearRe.test(cd.source) ? 12 : 5)
+        );
+        const opacities = plot.data.map(trace =>
+            trace.customdata.map(cd => yearRe.test(cd.source) ? 1.0 : 0.08)
+        );
+        Plotly.restyle('galaxyPlot', { 'marker.size': sizes, 'marker.opacity': opacities });
+    }
+
+    // ── Search / highlight ────────────────────────────────────────────────────
+
+    document.getElementById('searchBox').addEventListener('input', function () {
+        const q = this.value.trim().toLowerCase();
+        if (!q) { resetHighlight(); return; }
+
+        const plot = document.getElementById('galaxyPlot');
+        if (!plot.data) return;
+
+        const sizes = plot.data.map(trace =>
+            trace.customdata.map(cd => cd.source.toLowerCase().includes(q) ? 12 : 5)
+        );
+        const opacities = plot.data.map(trace =>
+            trace.customdata.map(cd => cd.source.toLowerCase().includes(q) ? 1.0 : 0.1)
+        );
+        Plotly.restyle('galaxyPlot', { 'marker.size': sizes, 'marker.opacity': opacities });
+    });
+
+    function clearHighlight() {
+        document.getElementById('searchBox').value = '';
+        resetHighlight();
+    }
+
+    // ── Insights agent ──────────────────────────────────────────
+    let _insightsSources = [];
+    let _insightsClusterName = '';
+
+    function openInsightsForCluster(cid) {
+        const plot = document.getElementById('galaxyPlot');
+        if (!plot.data) return;
+        const seen = new Set();
+        _insightsSources = [];
+        plot.data.forEach(trace => {
+            if (trace.customdata[0]?.cluster === cid) {
+                trace.customdata.forEach(cd => {
+                    if (!seen.has(cd.source)) { seen.add(cd.source); _insightsSources.push(cd.source); }
+                });
+            }
+        });
+        const cluster = galaxyData?.clusters?.find(c => c.id === cid);
+        _insightsClusterName = cluster ? cluster.keywords.slice(0, 3).join(' · ') : `Cluster ${cid}`;
+        document.getElementById('ipClusterName').textContent = _insightsClusterName;
+        document.getElementById('ipPaperCount').textContent = `${cluster?.paper_count ?? _insightsSources.length} papers`;
+        document.getElementById('ipResponse').innerHTML = '';
+        document.getElementById('ipInput').value = '';
+        document.getElementById('insightsPanel').classList.add('open');
+    }
+
+    function closeInsights() {
+        document.getElementById('insightsPanel').classList.remove('open');
+    }
+
+    function askPreset(btn) {
+        document.getElementById('ipInput').value = btn.textContent;
+        askInsights();
+    }
+
+    async function askInsights() {
+        const q = document.getElementById('ipInput').value.trim();
+        if (!q || !_insightsSources.length) return;
+        const btn = document.getElementById('ipAskBtn');
+        const resp = document.getElementById('ipResponse');
+        btn.disabled = true;
+        resp.innerHTML = '<div class="ip-thinking">Analysing papers…</div>';
+        try {
+            const r = await fetch('/insights', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ question: q, sources: _insightsSources, cluster_name: _insightsClusterName })
+            });
+            if (!r.ok) { const e = await r.json(); resp.innerHTML = `<div class="ip-error">${e.detail || 'Error'}</div>`; return; }
+            resp.innerHTML = '';
+            const reader = r.body.getReader();
+            const dec = new TextDecoder();
+            let text = '';
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                for (const line of dec.decode(value).split('\n')) {
+                    if (!line.startsWith('data: ')) continue;
+                    const payload = line.slice(6);
+                    if (payload === '[DONE]') break;
+                    try {
+                        const obj = JSON.parse(payload);
+                        if (obj.error) { resp.innerHTML = `<div class="ip-error">${obj.error}</div>`; return; }
+                        if (obj.t) { text += obj.t; resp.innerHTML = _mdLite(text); resp.scrollTop = resp.scrollHeight; }
+                    } catch {}
+                }
+            }
+        } catch(e) {
+            resp.innerHTML = `<div class="ip-error">${e.message}</div>`;
+        } finally {
+            btn.disabled = false;
+        }
+    }
+
+    function _mdLite(t) {
+        return t
+            .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+            .replace(/^#{1,3} (.+)$/gm, '<div class="ip-h2">$1</div>')
+            .replace(/^[-•] (.+)$/gm, '<div class="ip-bullet">$1</div>')
+            .replace(/\n\n/g, '<br><br>')
+            .replace(/\n/g, '<br>');
+    }
+
+    // Kick off
+    loadGalaxy(false);
+</script>
+</body>
+</html>

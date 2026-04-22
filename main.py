@@ -1,15 +1,17 @@
 import os
 import re
 import time
+import asyncio
 import logging
 from pathlib import Path
 from typing import Optional
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from pydantic import BaseModel
-from fastapi import FastAPI, HTTPException, BackgroundTasks, File, UploadFile
+from fastapi import FastAPI, HTTPException, BackgroundTasks, File, UploadFile, Request
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse, JSONResponse
 from sentence_transformers import SentenceTransformer
 from qdrant_client import QdrantClient
 from qdrant_client.models import Distance, VectorParams
@@ -44,6 +46,17 @@ indexing_status = {"running": False, "message": "idle", "last_run": None}
 # Topics cache
 _topics_cache: dict = {"topics": [], "timestamp": 0.0}
 TOPICS_CACHE_TTL = 600  # 10 minutes
+
+# Galaxy cache
+_galaxy_cache: dict = {"data": None, "timestamp": 0.0}
+_galaxy_computing = False
+_galaxy_executor = ThreadPoolExecutor(max_workers=1)
+GALAXY_CACHE_TTL = 86400  # 24 hours
+
+# Trends cache
+_trends_cache: dict = {"data": None, "timestamp": 0.0}
+_trends_computing = False
+TRENDS_CACHE_TTL = 86400
 
 
 def initialize_model():
@@ -128,6 +141,7 @@ class SearchResult(BaseModel):
     source: str
     page: int
     text: str
+    url: Optional[str] = None
     summary: Optional[str] = None
     confidence: Optional[int] = None
 
@@ -221,7 +235,8 @@ async def search(request: SearchRequest):
                 score=round(float(point.get("score", 0)), 4),
                 source=payload.get("source", ""),
                 page=payload.get("page", 0),
-                text=payload.get("text", "")
+                text=payload.get("text", ""),
+                url=payload.get("url") or None,
             ))
 
         return results
@@ -285,6 +300,7 @@ async def answer(request: AnswerRequest):
                 source=p.get("payload", {}).get("source", ""),
                 page=p.get("payload", {}).get("page", 0),
                 text=p.get("payload", {}).get("text", ""),
+                url=p.get("payload", {}).get("url") or None,
             )
             for p in search_results
             if len(p.get("payload", {}).get("text", "")) >= 120
@@ -410,6 +426,7 @@ async def answer_stream(request: AnswerRequest):
             source=p.get("payload", {}).get("source", ""),
             page=p.get("payload", {}).get("page", 0),
             text=p.get("payload", {}).get("text", ""),
+            url=p.get("payload", {}).get("url") or None,
         )
         for p in search_results
         if len(p.get("payload", {}).get("text", "")) >= 120
@@ -453,6 +470,7 @@ async def answer_stream(request: AnswerRequest):
                             "PART 2 — output exactly this separator on its own line, then your answer:\n"
                             "---ANSWER---\n"
                             "2-4 sentence answer using only excerpts with confidence >= 35. "
+                            "Do not reference chunk numbers, indexes, or confidence scores in your answer. "
                             "If none qualify, write: No relevant content found."
                         ),
                     },
@@ -886,6 +904,442 @@ async def get_pdf(filename: str):
     except Exception as e:
         logger.error(f"Error serving PDF: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/trends")
+async def trends_page():
+    return FileResponse(Path(__file__).parent / "static" / "trends.html")
+
+
+def _run_trends(source_texts: dict) -> dict:
+    import re as _re
+    import json as _json
+    import urllib.request as _ureq
+    import urllib.parse as _uparse
+    from collections import Counter, defaultdict
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    try:
+        from vaderSentiment.vaderSentiment import SentimentIntensityAnalyzer
+        _vader = SentimentIntensityAnalyzer()
+    except ImportError:
+        _vader = None
+
+    STOP = {
+        'the','a','an','and','or','but','of','in','on','at','to','for','with','by',
+        'from','as','is','are','was','were','be','been','have','has','had','that',
+        'this','these','those','which','who','not','no','we','our','their','its',
+        'also','may','can','will','one','two','three','all','more','than','into',
+        'about','each','such','both','when','where','used','using','use','based',
+        'found','shown','study','studies','patient','patients','result','results',
+        'method','methods','figure','table','page','vol','doi','however','although',
+        'because','between','during','after','before','within','among','across',
+        'time','year','years','significantly','significant','including','following',
+        'compared','associated','group','groups','data','number','total','mean',
+        'average','rate','rates','level','levels','type','types','high','low',
+        'new','case','cases','conclusion','conclusions',
+    }
+    year_re = _re.compile(r'(?<!\d)(19[89]\d|20[0-3]\d)(?!\d)')
+    doi_re = _re.compile(r'\b10\.\d{4,9}/\S+')
+
+    kw_year: defaultdict = defaultdict(Counter)
+    kw_year_sents: defaultdict = defaultdict(lambda: defaultdict(list))
+    paper_meta: dict = {}
+
+    for src, text in source_texts.items():
+        m = year_re.search(src)
+        if not m:
+            continue
+        year = m.group(1)
+        doi_m = doi_re.search(text)
+        doi = doi_m.group(0).rstrip('.,;)') if doi_m else ''
+        lines = [l.strip() for l in text.split('\n') if len(l.strip()) > 20]
+        title = lines[0][:100] if lines else ''
+        vs = _vader.polarity_scores(text[:600])['compound'] if _vader else 0.0
+        paper_meta[src] = {'year': year, 'title': title, 'doi': doi, 'vs': vs}
+        words = _re.findall(r'\b[a-zA-Z]{4,}\b', text.lower())
+        words = [w for w in words if w not in STOP]
+        seen = set()
+        for j in range(len(words) - 1):
+            bg = f"{words[j]} {words[j+1]}"
+            kw_year[bg][year] += 1
+            if bg not in seen:
+                kw_year_sents[bg][year].append(vs)
+                seen.add(bg)
+
+    total = Counter({kw: sum(c.values()) for kw, c in kw_year.items()})
+    top_kws = [kw for kw, _ in total.most_common(12)]
+    all_years = sorted({y for c in kw_year.values() for y in c})
+    matrix = {kw: {y: kw_year[kw].get(y, 0) for y in all_years} for kw in top_kws}
+
+    sentiment = {}
+    for kw in top_kws:
+        sentiment[kw] = {}
+        for y in all_years:
+            v = kw_year_sents[kw].get(y, [])
+            sentiment[kw][y] = round(sum(v) / len(v), 3) if v else 0.0
+
+    top_set = set(top_kws)
+    kw_year_papers: defaultdict = defaultdict(lambda: defaultdict(list))
+    for src, text in source_texts.items():
+        if src not in paper_meta:
+            continue
+        year = paper_meta[src]['year']
+        words = _re.findall(r'\b[a-zA-Z]{4,}\b', text.lower())
+        words = [w for w in words if w not in STOP]
+        seen_kw = set()
+        for j in range(len(words) - 1):
+            bg = f"{words[j]} {words[j+1]}"
+            if bg in top_set and bg not in seen_kw:
+                kw_year_papers[bg][year].append(src)
+                seen_kw.add(bg)
+
+    to_fetch = list({s for kw in top_kws for yr in all_years for s in kw_year_papers[kw].get(yr, [])})[:200]
+
+    def _fetch_oa(src):
+        title = paper_meta[src].get('title', '')
+        if not title:
+            return src, 0
+        try:
+            q = _uparse.quote(title[:80])
+            url = f'https://api.openalex.org/works?filter=title.search:{q}&select=cited_by_count&per_page=1'
+            with _ureq.urlopen(url, timeout=4) as r:
+                res = _json.loads(r.read()).get('results', [])
+            return src, res[0].get('cited_by_count', 0) if res else 0
+        except:
+            return src, 0
+
+    def _fetch_cr(src):
+        doi = paper_meta[src].get('doi', '')
+        if not doi:
+            return src, 0
+        try:
+            enc = _uparse.quote(f'https://doi.org/{doi}', safe='')
+            url = f'https://api.eventdata.crossref.org/v1/events?obj-id={enc}&rows=0'
+            with _ureq.urlopen(url, timeout=4) as r:
+                return src, _json.loads(r.read()).get('message', {}).get('total-results', 0)
+        except:
+            return src, 0
+
+    paper_cit: dict = {}
+    paper_buzz: dict = {}
+    with ThreadPoolExecutor(max_workers=10) as ex:
+        oa_futs = [ex.submit(_fetch_oa, s) for s in to_fetch]
+        cr_futs = [ex.submit(_fetch_cr, s) for s in to_fetch]
+        for fut in as_completed(oa_futs):
+            src, count = fut.result()
+            paper_cit[src] = count
+        for fut in as_completed(cr_futs):
+            src, count = fut.result()
+            paper_buzz[src] = count
+
+    def _agg_avg(mapping, kw, y):
+        vals = [mapping.get(s, 0) for s in kw_year_papers[kw].get(y, [])]
+        return round(sum(vals) / len(vals), 1) if vals else 0
+
+    citations = {kw: {y: _agg_avg(paper_cit, kw, y) for y in all_years} for kw in top_kws}
+    buzz = {kw: {y: sum(paper_buzz.get(s, 0) for s in kw_year_papers[kw].get(y, [])) for y in all_years} for kw in top_kws}
+
+    return {"keywords": top_kws, "years": all_years, "matrix": matrix,
+            "sentiment": sentiment, "citations": citations, "buzz": buzz}
+
+
+@app.get("/trends/data")
+async def get_trends_data():
+    global _trends_cache, _trends_computing
+    now = time.time()
+    if _trends_cache["data"] is not None and (now - _trends_cache["timestamp"]) < TRENDS_CACHE_TTL:
+        return _trends_cache["data"]
+    if _trends_computing:
+        return JSONResponse(status_code=202, content={"status": "computing"})
+    if not qdrant_connected:
+        raise HTTPException(status_code=503, detail="Qdrant not connected")
+    _trends_computing = True
+    try:
+        best: dict = {}
+        offset = None
+        while True:
+            points, next_offset = qdrant_client.scroll(
+                collection_name=config.COLLECTION_NAME,
+                limit=500, offset=offset,
+                with_payload=True, with_vectors=False,
+            )
+            for p in points:
+                src = p.payload.get("source", "")
+                ci = p.payload.get("chunk_index", 9999)
+                text = p.payload.get("text", "")
+                if src and (src not in best or ci < best[src][0]):
+                    best[src] = (ci, text)
+            if next_offset is None or len(points) < 500:
+                break
+            offset = next_offset
+        source_texts = {src: txt for src, (_, txt) in best.items()}
+        loop = asyncio.get_running_loop()
+        result = await loop.run_in_executor(_galaxy_executor, _run_trends, source_texts)
+        _trends_cache = {"data": result, "timestamp": time.time()}
+        return result
+    finally:
+        _trends_computing = False
+
+
+@app.post("/insights")
+async def get_insights(req: Request):
+    import json as _j
+    body = await req.json()
+    question = body.get("question", "").strip()
+    sources = list(body.get("sources", []))[:60]
+    cluster_name = body.get("cluster_name", "this cluster")
+
+    if not question:
+        raise HTTPException(status_code=400, detail="question required")
+    if not config.AZURE_OPENAI_ENDPOINT or not config.AZURE_OPENAI_API_KEY:
+        raise HTTPException(status_code=503, detail="Azure OpenAI not configured")
+    if not qdrant_connected:
+        raise HTTPException(status_code=503, detail="Qdrant not connected")
+
+    from qdrant_client.models import Filter, FieldCondition, MatchAny
+
+    pts, _ = qdrant_client.scroll(
+        collection_name=config.COLLECTION_NAME,
+        scroll_filter=Filter(must=[FieldCondition(key="source", match=MatchAny(any=sources))]),
+        limit=400,
+        with_payload=True,
+        with_vectors=False,
+    )
+    seen_src: dict = {}
+    chunks = []
+    for p in pts:
+        src = p.payload.get("source", "")
+        ci = p.payload.get("chunk_index", 9999)
+        if ci < 3 and seen_src.get(src, 0) < 2:
+            chunks.append(p.payload.get("text", ""))
+            seen_src[src] = seen_src.get(src, 0) + 1
+
+    if not chunks:
+        raise HTTPException(status_code=404, detail="No content found for these papers")
+
+    context = "\n\n---\n\n".join(chunks[:50])[:14000]
+
+    async def stream():
+        try:
+            from openai import AzureOpenAI
+            client = AzureOpenAI(
+                azure_endpoint=config.AZURE_OPENAI_ENDPOINT,
+                api_key=config.AZURE_OPENAI_API_KEY,
+                api_version=config.AZURE_OPENAI_API_VERSION,
+            )
+            resp = client.chat.completions.create(
+                model=config.AZURE_OPENAI_DEPLOYMENT,
+                messages=[
+                    {"role": "system", "content": "You are a medical affairs research analyst. Be brief and direct. 3-5 bullet points max. No preamble, no summary sentence at the end. Only what the evidence shows."},
+                    {"role": "user", "content": f"Research cluster: '{cluster_name}'\n\nQuestion: {question}\n\nContext from {len(chunks)} paper excerpts:\n{context}"},
+                ],
+                stream=True,
+                max_tokens=350,
+                temperature=0.2,
+            )
+            for chunk in resp:
+                delta = chunk.choices[0].delta.content if chunk.choices else None
+                if delta:
+                    yield f"data: {_j.dumps({'t': delta})}\n\n"
+        except Exception as e:
+            yield f"data: {_j.dumps({'error': str(e)})}\n\n"
+        yield "data: [DONE]\n\n"
+
+    return StreamingResponse(stream(), media_type="text/event-stream",
+                             headers={"X-Accel-Buffering": "no", "Cache-Control": "no-cache"})
+
+
+@app.get("/galaxy")
+async def galaxy_page():
+    return FileResponse(Path(__file__).parent / "static" / "galaxy.html")
+
+
+def _run_umap(vectors, sources, urls, chunk_counts, texts):
+    import re as _re
+    import numpy as np
+    from umap import UMAP
+    from sklearn.cluster import KMeans
+    from collections import Counter
+
+    X = np.array(vectors, dtype=np.float32)
+    n_neighbors = min(15, len(X) - 1)
+    embedding = UMAP(
+        n_components=2,
+        n_neighbors=n_neighbors,
+        min_dist=0.1,
+        metric="cosine",
+        random_state=42,
+    ).fit_transform(X)
+
+    n_clusters = min(15, max(2, len(X) // 80))
+    labels = KMeans(n_clusters=n_clusters, random_state=42, n_init=10).fit_predict(embedding)
+
+    # Extract meaningful bigrams from paper text (far better than filename parsing)
+    TEXT_STOP = {
+        'the', 'a', 'an', 'and', 'or', 'but', 'of', 'in', 'on', 'at', 'to',
+        'for', 'with', 'by', 'from', 'as', 'is', 'are', 'was', 'were', 'be',
+        'been', 'being', 'have', 'has', 'had', 'that', 'this', 'these', 'those',
+        'which', 'who', 'not', 'no', 'we', 'our', 'their', 'its', 'it', 'he',
+        'she', 'they', 'also', 'may', 'can', 'will', 'one', 'two', 'three',
+        'all', 'more', 'than', 'into', 'through', 'about', 'each', 'such',
+        'both', 'when', 'where', 'how', 'what', 'used', 'using', 'use',
+        'based', 'found', 'shown', 'study', 'studies', 'patient', 'patients',
+        'result', 'results', 'method', 'methods', 'conclusion', 'conclusions',
+        'figure', 'table', 'page', 'vol', 'doi', 'however', 'although',
+        'because', 'between', 'during', 'after', 'before', 'within', 'among',
+        'across', 'time', 'year', 'years', 'significantly', 'significant',
+        'including', 'following', 'compared', 'associated', 'group', 'groups',
+        'data', 'number', 'total', 'mean', 'average', 'rate', 'rates',
+        'level', 'levels', 'type', 'types', 'high', 'low', 'new', 'case',
+    }
+
+    cluster_bigrams: dict = {}
+    for i, text in enumerate(texts):
+        cid = int(labels[i])
+        words = _re.findall(r'\b[a-zA-Z]{4,}\b', text.lower())
+        words = [w for w in words if w not in TEXT_STOP]
+        for j in range(len(words) - 1):
+            bigram = f"{words[j]} {words[j + 1]}"
+            cluster_bigrams.setdefault(cid, Counter())[bigram] += 1
+
+    unique_labels = sorted(set(int(l) for l in labels))
+    cluster_meta = []
+    for cid in unique_labels:
+        mask = [i for i in range(len(sources)) if int(labels[i]) == cid]
+        cx = float(np.mean([embedding[i, 0] for i in mask]))
+        cy = float(np.mean([embedding[i, 1] for i in mask]))
+        top_keywords = [phrase for phrase, _ in cluster_bigrams.get(cid, Counter()).most_common(8)]
+        cluster_meta.append({
+            "id": cid,
+            "keywords": top_keywords,
+            "paper_count": len(mask),
+            "centroid_x": cx,
+            "centroid_y": cy,
+        })
+
+    points = [
+        {
+            "source": sources[i],
+            "label": _re.sub(r'\.pdf$', '', sources[i], flags=_re.IGNORECASE).replace('_', ' '),
+            "url": urls[i] or None,
+            "x": float(embedding[i, 0]),
+            "y": float(embedding[i, 1]),
+            "cluster": int(labels[i]),
+        }
+        for i in range(len(sources))
+    ]
+
+    top_papers = sorted(
+        [
+            {
+                "source": sources[i],
+                "chunk_count": chunk_counts[i],
+                "cluster": int(labels[i]),
+                "url": urls[i] or None,
+            }
+            for i in range(len(sources))
+        ],
+        key=lambda x: x["chunk_count"],
+        reverse=True,
+    )[:20]
+
+    # Extract publication years from filenames (e.g. "Smith_2021.pdf")
+    year_counts: dict = {}
+    for src in sources:
+        years = _re.findall(r'(?<!\d)(19[89]\d|20[0-3]\d)(?!\d)', src)
+        if years:
+            y = years[0]
+            year_counts[y] = year_counts.get(y, 0) + 1
+    year_distribution = [{"year": y, "count": c} for y, c in sorted(year_counts.items())]
+
+    return {
+        "points": points,
+        "clusters": cluster_meta,
+        "top_papers": top_papers,
+        "year_distribution": year_distribution,
+    }
+
+
+@app.get("/galaxy/data")
+async def get_galaxy_data(refresh: bool = False):
+    global _galaxy_cache, _galaxy_computing
+
+    now = time.time()
+    if not refresh and _galaxy_cache["data"] is not None and (now - _galaxy_cache["timestamp"]) < GALAXY_CACHE_TTL:
+        return _galaxy_cache["data"]
+
+    if _galaxy_computing:
+        return JSONResponse(status_code=202, content={"status": "computing"})
+
+    if not qdrant_connected:
+        raise HTTPException(status_code=503, detail="Qdrant not connected")
+
+    _galaxy_computing = True
+    try:
+        # Scroll all points (no vectors) — pick lowest chunk_index per source, count chunks
+        best: dict = {}  # source -> (id, chunk_index, url)
+        source_counts: dict = {}  # source -> total chunk count
+        offset = None
+        while True:
+            points, next_offset = qdrant_client.scroll(
+                collection_name=config.COLLECTION_NAME,
+                limit=500,
+                offset=offset,
+                with_payload=True,
+                with_vectors=False,
+            )
+            for p in points:
+                src = p.payload.get("source", "")
+                ci = p.payload.get("chunk_index", 9999)
+                url = p.payload.get("url") or ""
+                if src:
+                    source_counts[src] = source_counts.get(src, 0) + 1
+                    if src not in best or ci < best[src][1]:
+                        best[src] = (str(p.id), ci, url)
+            if next_offset is None or len(points) < 500:
+                break
+            offset = next_offset
+
+        if len(best) < 5:
+            return []
+
+        sources = list(best.keys())
+        ids = [best[s][0] for s in sources]
+        urls_list = [best[s][2] for s in sources]
+
+        # Fetch vectors for the selected representative points
+        retrieved = qdrant_client.retrieve(
+            collection_name=config.COLLECTION_NAME,
+            ids=ids,
+            with_vectors=True,
+            with_payload=True,
+        )
+        id_to_vec = {str(p.id): (p.vector, (p.payload or {}).get("text", "")) for p in retrieved}
+
+        vectors, final_sources, final_urls, final_texts = [], [], [], []
+        for s, pid, url in zip(sources, ids, urls_list):
+            if pid in id_to_vec:
+                vec, text = id_to_vec[pid]
+                vectors.append(vec)
+                final_sources.append(s)
+                final_urls.append(url)
+                final_texts.append(text)
+
+        if len(vectors) < 5:
+            return []
+
+        chunk_counts_list = [source_counts.get(s, 1) for s in final_sources]
+        loop = asyncio.get_running_loop()
+        result = await loop.run_in_executor(
+            _galaxy_executor, _run_umap, vectors, final_sources, final_urls, chunk_counts_list, final_texts
+        )
+
+        _galaxy_cache = {"data": result, "timestamp": time.time()}
+        return result
+
+    finally:
+        _galaxy_computing = False
 
 
 # Mount static files LAST (after all routes)

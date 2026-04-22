@@ -7,3 +7,6 @@ numpy
 tqdm
 python-multipart
 openai
+umap-learn
+scikit-learn
+vaderSentiment
