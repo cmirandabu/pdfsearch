@@ -1,0 +1,1 @@
+{"name":"weekday-stop","properties":{"startTime":"2026-04-27T20:00:00-04:00","frequency":"Week","interval":1,"timeZone":"Eastern Standard Time","advancedSchedule":{"weekDays":["Monday","Tuesday","Wednesday","Thursday","Friday"]}}}

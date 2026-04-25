@@ -1,0 +1,56 @@
+services:
+
+  qdrant:
+    image: qdrant/qdrant:v1.9.2
+    container_name: galaxy-qdrant
+    volumes:
+      - qdrant_data:/qdrant/storage
+      - ./snapshot:/snapshot:ro
+    ports:
+      - "6333:6333"
+    restart: unless-stopped
+
+  init:
+    image: curlimages/curl:8.7.1
+    container_name: galaxy-init
+    depends_on:
+      - qdrant
+    volumes:
+      - ./snapshot:/snapshot:ro
+    entrypoint: >
+      sh -c "
+        echo 'Waiting for Qdrant to be ready...';
+        until curl -sf http://qdrant:6333/readyz; do sleep 2; done;
+        echo 'Checking if collection already exists...';
+        STATUS=$$(curl -s -o /dev/null -w '%{http_code}' http://qdrant:6333/collections/pdf_search);
+        if [ \"$$STATUS\" = '200' ]; then
+          echo 'Collection already loaded, skipping restore.';
+        else
+          SNAP=$$(ls /snapshot/*.snapshot | head -1);
+          echo \"Restoring snapshot: $$SNAP\";
+          curl -sf -X POST \"http://qdrant:6333/collections/pdf_search/snapshots/recover\" \
+            -H 'Content-Type: application/json' \
+            -d \"{\\\"location\\\": \\\"file:///snapshot/$$(basename $$SNAP)\\\"}\";
+          echo 'Snapshot restore triggered.';
+        fi
+      "
+    restart: "no"
+
+  app:
+    build: .
+    container_name: galaxy-app
+    depends_on:
+      - qdrant
+    environment:
+      - QDRANT_URL=http://qdrant:6333
+      - QDRANT_API_KEY=
+      - AZURE_OPENAI_ENDPOINT=${AZURE_OPENAI_ENDPOINT}
+      - AZURE_OPENAI_API_KEY=${AZURE_OPENAI_API_KEY}
+      - AZURE_OPENAI_DEPLOYMENT=${AZURE_OPENAI_DEPLOYMENT:-gpt-4o}
+      - AZURE_OPENAI_API_VERSION=${AZURE_OPENAI_API_VERSION:-2024-08-01-preview}
+    ports:
+      - "7860:7860"
+    restart: unless-stopped
+
+volumes:
+  qdrant_data:
