@@ -17,13 +17,13 @@ A FastAPI web application that indexes PDF documents, generates semantic embeddi
 - **Incremental Indexing**: Add new PDFs without re-processing the entire corpus
 - **Clean UI**: Single-file responsive HTML/CSS/JavaScript frontend
 - **Cloud-Ready**: Deploy to Hugging Face Spaces with Docker
-- **CPU-Only**: No GPU required — runs on CPU with `all-MiniLM-L6-v2` embeddings model
+- **CPU-Only**: No GPU required — runs on CPU with `BAAI/bge-base-en-v1.5` embeddings model
 - **Scalable**: Designed for up to ~2,000 PDF documents
 
 ## Tech Stack
 
 - **Backend**: FastAPI (Python 3.9+)
-- **Embeddings**: SentenceTransformers (`all-MiniLM-L6-v2`, ~80MB)
+- **Embeddings**: SentenceTransformers (`BAAI/bge-base-en-v1.5`, ~440MB)
 - **Vector Store**: Qdrant Cloud (free tier supported)
 - **PDF Extraction**: PyMuPDF (fitz)
 - **Frontend**: Single-file HTML/CSS/JavaScript with Google Fonts
@@ -193,12 +193,12 @@ All configuration is in `config.py`. Key settings:
 
 - `QDRANT_URL` / `QDRANT_API_KEY`: Read from environment variables (required for cloud)
 - `COLLECTION_NAME`: "pdf_search"
-- `MODEL_NAME`: "all-MiniLM-L6-v2" (sentence transformers model)
+- `MODEL_NAME`: "BAAI/bge-base-en-v1.5" (sentence transformers model)
 - `CHUNK_SIZE`: 500 (words per chunk)
 - `CHUNK_OVERLAP`: 100 (word overlap between chunks)
 - `TOP_K`: 5 (default search results per query)
-- `BATCH_SIZE`: 128 (embeddings per batch, optimized for CPU)
-- `VECTOR_SIZE`: 384 (embedding dimension for all-MiniLM-L6-v2)
+- `BATCH_SIZE`: 32 (embeddings per batch, optimized for CPU)
+- `VECTOR_SIZE`: 768 (embedding dimension for BAAI/bge-base-en-v1.5)
 
 ## Troubleshooting
 
